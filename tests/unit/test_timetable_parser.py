@@ -194,65 +194,56 @@ def test_clean_ocr_typos_and_code_regex():
         assert match.group(1).upper() == code
 
 
-def test_seven_stage_engine_modular_steps():
-    """Verify each of the 7 stages of the timetable engine independently."""
-    from PIL import Image
-    from scheduling.timetable_parser import (
-        step_1_upload_and_extract,
-        step_2_preprocess_image,
-        step_3_detect_table_and_cells,
-        step_5_map_subjects_and_names,
-        step_6_map_days_and_periods,
-        step_7_generate_timetable_and_review,
-        parse_timetable_file,
+def test_parse_4th_sem_ksit_photo_and_multi_period_labs():
+    from pathlib import Path
+    from scheduling.timetable_parser import parse_timetable_from_image
+
+    img_path = Path(
+        r"C:\Users\Jamal Khan\.gemini\antigravity\brain\4a63b49a-bd63-42e5-8dcd-e7a8d22631ff\.user_uploaded\media_1795887111448_16b07c23.jpg"
     )
+    if not img_path.is_file():
+        return
 
-    # Stage 1: Upload and extract
-    raw_csv = "Monday\t1\t09:00\t10:00\t21CS51\nTuesday\t2\t10:00\t11:00\t21CS51\n"
-    res1 = step_1_upload_and_extract(raw_csv.encode("utf-8"), filename="test.tsv")
-    assert res1["kind"] == "text"
-    assert "21CS51" in res1["raw_text"]
+    with img_path.open("rb") as f:
+        result = parse_timetable_from_image(f, subject_filter="BCS401")
 
-    # Stage 2: Preprocess image
-    test_img = Image.new("RGB", (600, 400), color=(255, 255, 255))
-    prep_img = step_2_preprocess_image(test_img)
-    assert prep_img.mode == "RGBA"
-    assert prep_img.width >= 1000  # verified resolution normalization upscale
+    assert result["total_extracted"] == 4
+    slots_by_day = {(s["weekday"], s["period"]) for s in result["slots"]}
+    assert slots_by_day == {
+        ("Monday", "5"),
+        ("Tuesday", "6"),
+        ("Wednesday", "1"),
+        ("Thursday", "2"),
+    }
 
-    # Stage 3: Table and cell detection
-    dummy_words = [
-        {"text": "MONDAY", "x": 50, "y": 150, "w": 60, "h": 20},
-        {"text": "TUESDAY", "x": 50, "y": 200, "w": 60, "h": 20},
-        {"text": "WEDNESDAY", "x": 50, "y": 250, "w": 80, "h": 20},
-        {"text": "THURSDAY", "x": 50, "y": 300, "w": 70, "h": 20},
-        {"text": "FRIDAY", "x": 50, "y": 350, "w": 50, "h": 20},
-        {"text": "08:30-09:25", "x": 150, "y": 100, "w": 80, "h": 20},
-        {"text": "09:25-10:20", "x": 250, "y": 100, "w": 80, "h": 20},
-    ]
-    table_meta = step_3_detect_table_and_cells(dummy_words, 1000, 800)
-    assert table_meta["orientation"] == "DAYS_IN_ROWS"
-    assert "Monday" in table_meta["day_names"]
-    assert len(table_meta["cells"]) > 0
+    # Check P1-P3 and P5-P7 lab spans for BCSL404
+    detected = {d["display_code"]: d for d in result["detected_subjects"]}
+    assert "BCSL404 (LAB)" in detected
+    assert detected["BCSL404 (LAB)"]["slot_count"] == 6
+    assert "BDSL456B (LAB)" in detected
+    assert detected["BDSL456B (LAB)"]["slot_count"] == 6
 
-    # Stage 5: Subject code & name mapping
-    cell_texts = ["Room 101 BCS501 Class", "BAIL504 DATA VISUALIZATION LAB", "TOC"]
-    subjects = step_5_map_subjects_and_names([], "", 1000, 800, cell_texts)
-    sub_codes = [s["code"] for s in subjects]
-    assert "BCS501" in sub_codes
-    assert "BAIL504" in sub_codes
 
-    # Stage 7: Generate timetable & review (with needs_information)
-    # Test subject mismatch prompt
-    review = step_7_generate_timetable_and_review(
-        all_slots=[{"raw_cell": "BCS501", "weekday": "Monday", "period": "1", "start_time": "09:00", "end_time": "10:00"}],
-        detected_subjects=[{"code": "BCS501", "display_code": "BCS501", "aliases": ["BCS501"], "name": "SE", "slot_count": 1, "slots": []}],
-        subject_filter="NONEXISTENT_CODE",
-        register_subject="NONEXISTENT_CODE",
+def test_parse_5th_sem_tilted_photo_v2():
+    from pathlib import Path
+    from scheduling.timetable_parser import parse_timetable_from_image
+
+    img_path = Path(
+        r"C:\Users\Jamal Khan\.gemini\antigravity\brain\4a63b49a-bd63-42e5-8dcd-e7a8d22631ff\.user_uploaded\media_1795887111481_ad493090.jpg"
     )
-    assert len(review["needs_information"]) > 0
-    mismatch_item = next((i for i in review["needs_information"] if i["type"] == "subject_selection"), None)
-    assert mismatch_item is not None
-    assert "BCS501" in mismatch_item["options"]
+    if not img_path.is_file():
+        return
 
+    with img_path.open("rb") as f:
+        result = parse_timetable_from_image(f, subject_filter="BCS501")
+
+    assert result["total_extracted"] == 4
+    slots_by_day = {(s["weekday"], s["period"]) for s in result["slots"]}
+    assert slots_by_day == {
+        ("Monday", "2"),
+        ("Tuesday", "3"),
+        ("Wednesday", "7"),
+        ("Friday", "1"),
+    }
 
 

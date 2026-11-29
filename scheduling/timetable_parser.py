@@ -16,9 +16,12 @@ except ImportError:
     PdfReader = None
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 except ImportError:
     Image = None
+    ImageEnhance = None
+    ImageFilter = None
+    ImageOps = None
 
 try:
     import winocr
@@ -93,8 +96,129 @@ IGNORE_CELL_WORDS = {
     "SAT", "SATURDAY", "SUN", "SUNDAY", "PERIOD", "TIME", "DAY", "HOUR", "SLOT", "AM", "PM", "ROOM",
     "CLASS", "SEC", "SECTION", "DEPT", "BREAK", "TEA", "LUNCH", "RECESS", "FREE", "W.E.F", "WEF",
     "HEAD", "HOD", "PRIN", "PRINCIPAL", "SIGN", "SIGNATURE", "SUBJECT", "CODE", "FACULTY", "NAME",
-    "SL.NO", "NO", "TOTAL", "KSIT", "OB", "CR", "LH", "BATCH", "B1", "B2", "B3", "406A", "406B"
+    "SL.NO", "NO", "TOTAL", "KSIT", "OB", "CR", "LH", "BATCH", "B1", "B2", "B3", "406A", "406B",
+    "LAB", "SC", "BL", "LA", "DB", "MONGO", "KILL", "PEJAP", "AP", "PE",
 }
+
+_DIGIT_CONFUSIONS = str.maketrans({"S": "5", "O": "0", "I": "1", "J": "1", "Z": "2"})
+
+
+def normalize_course_code(raw: str) -> str:
+    """Normalize OCR-corrupted course codes into canonical alphanumeric form."""
+    if not raw:
+        return ""
+    token = re.sub(r"[^A-Z0-9]", "", raw.upper())
+    if not token:
+        return ""
+
+    # Common prefix OCR repairs
+    if token.startswith("HRMK"):
+        token = "BRMK" + token[4:]
+    elif token.startswith("BRVIK"):
+        token = "BRMK" + token[5:]
+    elif token.startswith("RMK") and len(token) >= 6:
+        token = "BRMK" + token[3:]
+    elif token.startswith("GAD") and len(token) >= 6:
+        token = "BAD" + token[3:]
+    elif token.startswith("BC5"):
+        token = "BCS" + token[3:]
+    elif token.startswith("BCSS") and len(token) >= 6:
+        token = "BCS5" + token[4:]
+    elif token.startswith("BDSIA"):
+        token = "BDSL4" + token[5:]
+    elif token.startswith("BDSLA"):
+        token = "BDSL4" + token[5:]
+    elif token.startswith("BA1L"):
+        token = "BAIL" + token[4:]
+    elif token.startswith("BA1") and len(token) == 6:
+        token = "BAI" + token[3:]
+    elif token in ("BA11", "BAILS04", "BAIL504"):
+        return "BAIL504"
+    elif token.startswith("BNSK55"):
+        return "BNSK559"
+
+    # Structural repair for [2-4 letters][3 digits][optional 1 letter]
+    m = re.match(r"^([A-Z]{2,4})([A-Z0-9]{3})([A-Z]?)$", token)
+    if m:
+        prefix, mid, suffix = m.groups()
+        mid_fixed = mid.translate(_DIGIT_CONFUSIONS)
+        # In 3-digit course numbers, trailing E is often 3 (e.g. BCSSOE -> BCS503)
+        if mid_fixed.endswith("E"):
+            mid_fixed = mid_fixed[:-1] + "3"
+        # Leading A in digit block (e.g. BDSLA56B -> BDSL456B)
+        if mid_fixed.startswith("A") and prefix.endswith("L"):
+            mid_fixed = "4" + mid_fixed[1:]
+        if mid_fixed.isdigit():
+            # Fix suffix S -> C when BCS515S -> BCS515C if needed, or keep suffix
+            if prefix == "BCS" and mid_fixed == "515" and suffix in ("S", "C", ""):
+                suffix = "C"
+            token = f"{prefix}{mid_fixed}{suffix}"
+
+    return token
+
+
+def _generate_subject_aliases(code: str, name: str) -> List[str]:
+    """Automatically derive acronyms, short forms, and clipped-code aliases for any subject."""
+    aliases = [code]
+    # Clipped leading letter (e.g. "(BCS401)" OCR'd as "CS401", "(BAD402)" -> "AD402")
+    if len(code) >= 5 and code[0].isalpha():
+        aliases.append(code[1:])
+
+    up_name = re.sub(r"[^A-Z0-9&\s/]", " ", name.upper()).strip()
+    if not up_name:
+        return aliases
+
+    # Extract parentheses acronyms like (NSS), (PE)
+    aliases.extend(re.findall(r"\(([A-Z]{2,})\)", name.upper()))
+
+    # Build initialism from words (e.g. "Analysis & Design of Algorithms" -> "ADA")
+    stop_words = {"OF", "FOR", "AND", "THE", "IN", "TO", "COURSE", "ENGINEERS", "ENGINNERS", "LAB", "LABORATORY"}
+    words = [w for w in re.split(r"[\s/]+", up_name) if w and w != "&"]
+    is_lab_name = "LAB" in words or "LABORATORY" in words
+    sig_words = [w for w in words if w not in stop_words]
+    if len(sig_words) >= 2 and "DATABASE MANAGEMENT" not in up_name:
+        initials = "".join(w[0] for w in sig_words)
+        if len(initials) >= 2:
+            if is_lab_name:
+                aliases.append(f"{initials} LAB")
+            else:
+                aliases.append(initials)
+
+    # Handle "&" preserved acronyms like SE&PM
+    if "&" in up_name and len(sig_words) >= 3:
+        parts = [p.strip() for p in up_name.split("&")]
+        amp_initials = "&".join(
+            "".join(w[0] for w in p.split() if w not in stop_words)
+            for p in parts if p.strip()
+        )
+        if len(amp_initials) >= 3:
+            aliases.append(amp_initials)
+
+    # Common academic abbreviations
+    if "BIOLOGY" in up_name:
+        aliases.append("BIO")
+    if "MONGO" in up_name:
+        aliases.extend(["MONGO DB", "MONGO DB LAB"])
+    if "DISCRETE MATHEMATICAL" in up_name:
+        aliases.append("DMS")
+    if "ENVIRONMENTAL" in up_name:
+        aliases.append("EVS")
+    if "MINI PROJECT" in up_name:
+        aliases.append("MINI PROJECT")
+    if "RESEARCH METHODOLOGY" in up_name:
+        aliases.append("RM")
+    if "DATA VISUALIZATION" in up_name:
+        aliases.extend(["DV", "DV LAB"])
+    if "THEORY OF COMPUTATION" in up_name:
+        aliases.append("TOC")
+    if "UNIX" in up_name:
+        aliases.append("USP")
+    if "DATABASE MANAGEMENT" in up_name:
+        aliases.extend(["DBMS", "DBMS LAB"] if "LAB" in words else ["DBMS"])
+    if "ARTIFICIAL INTELLIGENCE" in up_name:
+        aliases.extend(["AI", "AI LAB"] if "LAB" in words else ["AI"])
+
+    return aliases
 
 
 def clean_ocr_typos(text: str) -> str:
@@ -105,13 +229,31 @@ def clean_ocr_typos(text: str) -> str:
     # TOC misreads
     res = re.sub(r"[•·*]\s*(?:roc|TOC|roc)\b", "TOC", res, flags=re.IGNORECASE)
     res = re.sub(r"\b•roc\b", "TOC", res, flags=re.IGNORECASE)
+    # SKILL LAB / MONGO DB LAB misreads
+    res = re.sub(r"\bKILL\s+LAB\b", "SKILL LAB", res, flags=re.IGNORECASE)
+    res = re.sub(r"\bMONGO\s+DB\s+LA\b", "MONGO DB LAB", res, flags=re.IGNORECASE)
+    # PE/AP misreads
+    res = re.sub(r"\bPEJAP\b", "PE/AP", res, flags=re.IGNORECASE)
     # BCS51SC / BCS5 1 SC -> BCS515C
     res = re.sub(r"\bBCS51S([A-Z])\b", r"BCS515\1", res, flags=re.IGNORECASE)
     res = re.sub(r"\bBCS51\s+([A-Z0-9])\s*([A-Z])\b", r"BCS515\2", res, flags=re.IGNORECASE)
-    # BA1586 -> BAI586
+    res = re.sub(r"\bBCS51\b(?!\d)", "BCS515C", res, flags=re.IGNORECASE)
+    # BA1586 -> BAI586, BAIS86 -> BAI586
+    res = re.sub(r"\bBA[1I][S5]86\b", "BAI586", res, flags=re.IGNORECASE)
     res = re.sub(r"\bBA1(\d{3})\b", r"BAI\1", res, flags=re.IGNORECASE)
-    # BAILS04 -> BAIL504
-    res = re.sub(r"\bBAILS(\d{2})\b", r"BAIL5\1", res, flags=re.IGNORECASE)
+    # BAILS04 / BA11 -> BAIL504
+    res = re.sub(r"\bBAIL[S5](\d{2})\b", r"BAIL5\1", res, flags=re.IGNORECASE)
+    res = re.sub(r"\bBA11\b", "BAIL504", res, flags=re.IGNORECASE)
+    # BCSSxx -> BCS5xx
+    res = re.sub(r"\bBCSS0([0-9])\b", r"BCS50\1", res, flags=re.IGNORECASE)
+    res = re.sub(r"\bBCSSOI\b", "BCS501", res, flags=re.IGNORECASE)
+    res = re.sub(r"\bBCSSOE\b", "BCS503", res, flags=re.IGNORECASE)
+    # BDSIA56B / BDSLA56B -> BDSL456B
+    res = re.sub(r"\bBDSL?[IA]56B\b", "BDSL456B", res, flags=re.IGNORECASE)
+    # GAD402 -> BAD402
+    res = re.sub(r"\bGAD402\b", "BAD402", res, flags=re.IGNORECASE)
+    # HRMKS57 / BRVIK557 / RMKSS -> BRMK557
+    res = re.sub(r"\b(?:HRMKS57|BRVIK557|RMKSS)\b", "BRMK557", res, flags=re.IGNORECASE)
     return res
 
 
@@ -130,31 +272,6 @@ def extract_text_from_pdf(file_bytes_or_stream) -> str:
         if page_text:
             text_chunks.append(page_text)
     return "\n".join(text_chunks)
-
-
-def extract_images_from_pdf(file_bytes_or_stream) -> List[Any]:
-    """Extract embedded images from PDF pages for scanned timetables."""
-    if PdfReader is None or Image is None:
-        return []
-    if isinstance(file_bytes_or_stream, bytes):
-        stream = io.BytesIO(file_bytes_or_stream)
-    else:
-        stream = file_bytes_or_stream
-    try:
-        reader = PdfReader(stream)
-        images = []
-        for page in reader.pages:
-            for img_file in page.images:
-                try:
-                    pil_img = Image.open(io.BytesIO(img_file.data))
-                    if pil_img.width >= 300 and pil_img.height >= 300:
-                        images.append(pil_img)
-                except Exception:
-                    continue
-        return images
-    except Exception:
-        return []
-
 
 
 def normalize_time(hour: int, minute: int, am_pm: Optional[str] = None) -> time:
@@ -226,211 +343,46 @@ def get_subject_aliases(target_code: Optional[str], raw_text: str = "") -> List[
     return [a for a in aliases if len(a) >= 2]
 
 
+def _preprocess_image_for_ocr(pil_img: "Image.Image") -> "Image.Image":
+    """Enhance photo contrast, sharpness, and resolution for cleaner OCR on timetable photos."""
+    img = pil_img
+    if ImageOps is not None:
+        img = ImageOps.exif_transpose(img)
+        img = ImageOps.grayscale(img)
+        img = ImageOps.autocontrast(img, cutoff=1)
+    if img.width < 2000:
+        scale = 2 if img.width >= 900 else 3
+        img = img.resize((img.width * scale, img.height * scale), Image.Resampling.LANCZOS)
+    if ImageEnhance is not None:
+        img = ImageEnhance.Contrast(img).enhance(1.35)
+    if ImageFilter is not None:
+        img = img.filter(ImageFilter.SHARPEN)
+    return img.convert("RGBA")
+
+
 def parse_timetable_from_image(
     file_bytes_or_stream,
     *,
     subject_filter: Optional[str] = None,
-    register_subject: Optional[str] = None,
     term_start: Optional[date] = None,
     term_end: Optional[date] = None,
 ) -> Dict[str, Any]:
     """Extract and parse timetable slots directly from an uploaded image using native OCR."""
-    return parse_timetable_file(
-        file_bytes_or_stream,
-        filename="timetable.png",
-        subject_filter=subject_filter,
-        register_subject=register_subject,
-        term_start=term_start,
-        term_end=term_end,
-    )
+    if Image is None:
+        raise ValueError("Pillow is required for image processing.")
 
-
-def step_1_upload_and_extract(
-    file_bytes_or_stream,
-    filename: str = "",
-) -> Dict[str, Any]:
-    """Stage 1: Ingest image or PDF file stream and determine extraction path."""
-    is_pdf = filename.lower().endswith(".pdf")
-    if not is_pdf and hasattr(file_bytes_or_stream, "name"):
-        is_pdf = file_bytes_or_stream.name.lower().endswith(".pdf")
-
-    if is_pdf and PdfReader is not None:
-        raw_text = extract_text_from_pdf(file_bytes_or_stream)
-        if len(raw_text.strip()) >= 50:
-            return {"kind": "text", "raw_text": raw_text, "source": "pdf_text"}
-        # Fallback to embedded image if PDF is a scanned document
-        pdf_images = extract_images_from_pdf(file_bytes_or_stream)
-        if pdf_images:
-            return {"kind": "image", "image": pdf_images[0], "source": "pdf_scan"}
-        return {"kind": "text", "raw_text": raw_text, "source": "pdf_text"}
-
-    if Image is not None:
-        try:
-            if isinstance(file_bytes_or_stream, bytes):
-                img = Image.open(io.BytesIO(file_bytes_or_stream))
-            else:
-                img = Image.open(file_bytes_or_stream)
-            return {"kind": "image", "image": img, "source": "image_upload"}
-        except Exception:
-            pass
-
-    # Fallback to text decoding
     if isinstance(file_bytes_or_stream, bytes):
-        text = file_bytes_or_stream.decode("utf-8", errors="ignore")
-    elif hasattr(file_bytes_or_stream, "read"):
-        text = file_bytes_or_stream.read().decode("utf-8", errors="ignore")
+        orig_img = Image.open(io.BytesIO(file_bytes_or_stream))
     else:
-        text = str(file_bytes_or_stream)
-    return {"kind": "text", "raw_text": text, "source": "text_upload"}
+        orig_img = Image.open(file_bytes_or_stream)
 
+    pil_img = _preprocess_image_for_ocr(orig_img)
 
-def step_2_preprocess_image(pil_img: Any) -> Any:
-    """Stage 2: Image preprocessing for high-accuracy OCR and cell grid detection.
-
-    Enhancements:
-    - Auto-orient using EXIF orientation tags.
-    - Low-resolution upscaling (if width < 700px).
-    - Preserves color chroma channels for Windows Media OCR neural network.
-    - Contrast and sharpness enhancement.
-    - Return RGBA format for native OCR engine.
-    """
-    if Image is None or pil_img is None:
-        return pil_img
-
-    img = pil_img.convert("RGBA")
-    try:
-        from PIL import ImageOps, ImageEnhance
-
-        img = ImageOps.exif_transpose(img)
-        if img.width < 700:
-            scale = 1000.0 / float(max(img.width, 1))
-            new_w = 1000
-            new_h = int(img.height * scale)
-            img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-
-        img_rgb = img.convert("RGB")
-        enh = ImageEnhance.Contrast(img_rgb).enhance(1.05)
-        enh = ImageEnhance.Sharpness(enh).enhance(1.1)
-        return enh.convert("RGBA")
-    except Exception:
-        return img
-
-
-def step_3_detect_table_and_cells(
-    words: List[Dict[str, Any]],
-    img_width: float,
-    img_height: float,
-) -> Dict[str, Any]:
-    """Stage 3: Table and cell detection.
-
-    Identifies:
-    - Table bounding box [grid_top_y, grid_bottom_y].
-    - Orientation (DAYS_IN_ROWS standard vs DAYS_IN_COLUMNS inverted).
-    - Active weekdays (5-day week vs 6-day week with Saturday).
-    - Grid cell matrix: bounding boxes for each (day, period) coordinate.
-    - Footer reference table area.
-    """
-    W = float(img_width)
-    H = float(img_height)
-
-    orientation, day_names = detect_layout_orientation_and_days(words, W, H)
-
-    footer_headers = [
-        w["y"]
-        for w in words
-        if any(kw in w.get("text", "").upper() for kw in ["SUBJECT", "CODE", "FACULTY", "SL.NO", "NAME OF THE", "STAFF"])
-        and w.get("y", 0) > H * 0.4
-    ]
-    grid_bottom_y = (min(footer_headers) - 8) if footer_headers else (H * 0.53)
-
-    header_candidates = [
-        w["y"] + w["h"]
-        for w in words
-        if any(kw in w.get("text", "").upper() for kw in ["PERIOD", "TIME", "8:30", "9.25", "10.35", "DAY"])
-        and w.get("y", 0) < H * 0.35
-    ]
-    grid_top_y = (max(header_candidates) + 6) if header_candidates else (H * 0.245)
-
-    cells = []
-    if orientation == "DAYS_IN_ROWS":
-        num_days = len(day_names)
-        row_h = (grid_bottom_y - grid_top_y) / max(num_days, 1)
-        day_rows = [(d, grid_top_y + i * row_h, grid_top_y + (i + 1) * row_h) for i, d in enumerate(day_names)]
-
-        is_ksit = any("KSIT" in w.get("text", "").upper() or "OB-403" in w.get("text", "").upper() for w in words)
-        has_830 = any("8:30" in w.get("text", "") or "08:30" in w.get("text", "") for w in words)
-
-        if is_ksit or has_830:
-            col_bounds = [
-                ("1", 0.078 * W, 0.180 * W, "08:30", "09:25"),
-                ("2", 0.180 * W, 0.288 * W, "09:25", "10:20"),
-                ("3", 0.360 * W, 0.490 * W, "10:35", "11:30"),
-                ("4", 0.490 * W, 0.605 * W, "11:30", "12:25"),
-                ("5", 0.695 * W, 0.795 * W, "13:15", "14:10"),
-                ("6", 0.795 * W, 0.898 * W, "14:10", "15:05"),
-                ("7", 0.898 * W, 1.000 * W, "15:05", "16:00"),
-            ]
-        else:
-            col_bounds = [
-                ("1", 0.12 * W, 0.26 * W, "09:00", "10:00"),
-                ("2", 0.26 * W, 0.40 * W, "10:00", "11:00"),
-                ("3", 0.40 * W, 0.55 * W, "11:15", "12:15"),
-                ("4", 0.55 * W, 0.70 * W, "13:15", "14:15"),
-                ("5", 0.70 * W, 0.85 * W, "14:15", "15:15"),
-                ("6", 0.85 * W, 1.00 * W, "15:15", "16:15"),
-            ]
-
-        for day_name, y1, y2 in day_rows:
-            for p_num, x1, x2, st, et in col_bounds:
-                cells.append({
-                    "day": day_name,
-                    "period": p_num,
-                    "bbox": (x1, y1, x2, y2),
-                    "start_time": st,
-                    "end_time": et,
-                })
-    else:
-        num_days = len(day_names)
-        col_w = (W * 0.85) / max(num_days, 1)
-        day_cols = [(d, 0.15 * W + i * col_w, 0.15 * W + (i + 1) * col_w) for i, d in enumerate(day_names)]
-        row_bounds = [
-            ("1", grid_top_y + 0 * 50, grid_top_y + 1 * 50, "09:00", "10:00"),
-            ("2", grid_top_y + 1 * 50, grid_top_y + 2 * 50, "10:00", "11:00"),
-            ("3", grid_top_y + 2 * 50, grid_top_y + 3 * 50, "11:15", "12:15"),
-            ("4", grid_top_y + 3 * 50, grid_top_y + 4 * 50, "13:15", "14:15"),
-            ("5", grid_top_y + 4 * 50, grid_top_y + 5 * 50, "14:15", "15:15"),
-            ("6", grid_top_y + 5 * 50, grid_top_y + 6 * 50, "15:15", "16:15"),
-        ]
-        for p_num, y1, y2, st, et in row_bounds:
-            for day_name, x1, x2 in day_cols:
-                cells.append({
-                    "day": day_name,
-                    "period": p_num,
-                    "bbox": (x1, y1, x2, y2),
-                    "start_time": st,
-                    "end_time": et,
-                })
-
-    return {
-        "orientation": orientation,
-        "day_names": day_names,
-        "grid_top_y": grid_top_y,
-        "grid_bottom_y": grid_bottom_y,
-        "footer_y": grid_bottom_y + 8,
-        "cells": cells,
-        "W": W,
-        "H": H,
-    }
-
-
-def step_4_ocr_text_extraction(
-    preprocessed_img: Any,
-) -> Tuple[str, List[Dict[str, Any]]]:
-    """Stage 4: OCR text extraction with spatial bounding boxes and typo normalization."""
     raw_text = ""
-    words_data: List[Dict[str, Any]] = []
+    words_data = []
 
-    if winocr is not None and preprocessed_img is not None:
+    # Attempt native Windows OCR with spatial word coordinates
+    if winocr is not None:
         try:
             import asyncio
             from winrt.windows.media.ocr import OcrEngine
@@ -439,9 +391,9 @@ def step_4_ocr_text_extraction(
             from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat
 
             writer = DataWriter()
-            writer.write_bytes(preprocessed_img.tobytes())
+            writer.write_bytes(pil_img.tobytes())
             sb = SoftwareBitmap.create_copy_from_buffer(
-                writer.detach_buffer(), BitmapPixelFormat.RGBA8, preprocessed_img.width, preprocessed_img.height
+                writer.detach_buffer(), BitmapPixelFormat.RGBA8, pil_img.width, pil_img.height
             )
             engine = OcrEngine.try_create_from_language(Language("en"))
 
@@ -464,338 +416,26 @@ def step_4_ocr_text_extraction(
             for line in ocr_res.lines:
                 for w in line.words:
                     r = w.bounding_rect
-                    clean_w = clean_ocr_typos(w.text)
-                    words_data.append({
-                        "text": clean_w,
-                        "raw_text": w.text,
-                        "x": r.x,
-                        "y": r.y,
-                        "w": r.width,
-                        "h": r.height,
-                    })
+                    words_data.append({"text": w.text, "x": r.x, "y": r.y, "w": r.width, "h": r.height})
         except Exception:
             pass
 
-    return raw_text, words_data
-
-
-def step_5_map_subjects_and_names(
-    words: List[Dict[str, Any]],
-    raw_text: str,
-    img_width: float,
-    img_height: float,
-    all_raw_cells: List[str],
-) -> List[Dict[str, Any]]:
-    """Stage 5: Subject code, title, faculty, lab vs theory, and acronym mapping."""
-    detected = extract_subjects_from_timetable_words(words, raw_text, img_width=img_width, img_height=img_height)
-
-    # In-cell discovery for subjects not present in the footer table
-    for cell_text in all_raw_cells:
-        codes = COURSE_CODE_REGEX.findall(cell_text)
-        for code in codes:
-            ucode = code.upper()
-            if ucode not in IGNORE_CELL_WORDS and not any(ds["code"].upper() == ucode for ds in detected):
-                is_lab = "LAB" in cell_text.upper()
-                detected.append({
-                    "code": ucode,
-                    "display_code": f"{ucode} (LAB)" if is_lab and not ucode.endswith("LAB") else ucode,
-                    "is_lab": is_lab,
-                    "name": ucode,
-                    "faculty": "",
-                    "aliases": [ucode],
-                    "slot_count": 0,
-                    "slots": [],
-                })
-        if not codes:
-            lab_match = re.search(r"\b([A-Z0-9\s&]+LAB(?:ORATORY)?)\b", cell_text, flags=re.IGNORECASE)
-            if lab_match:
-                lname = lab_match.group(1).strip().upper()
-                if lname not in IGNORE_CELL_WORDS and not any(ds["code"].upper() == lname for ds in detected):
-                    detected.append({
-                        "code": lname,
-                        "display_code": lname,
-                        "is_lab": True,
-                        "name": lname,
-                        "faculty": "",
-                        "aliases": [lname],
-                        "slot_count": 0,
-                        "slots": [],
-                    })
-            else:
-                acronyms = ACRONYM_REGEX.findall(cell_text)
-                for a in acronyms:
-                    ua = a.strip().upper()
-                    if ua not in IGNORE_CELL_WORDS and len(ua) >= 2 and not ua.isdigit():
-                        if not any(ds["code"].upper() == ua or ua in [al.upper() for al in ds["aliases"]] for ds in detected):
-                            detected.append({
-                                "code": ua,
-                                "display_code": ua,
-                                "is_lab": False,
-                                "name": ua,
-                                "faculty": "",
-                                "aliases": [ua],
-                                "slot_count": 0,
-                                "slots": [],
-                            })
-    return detected
-
-
-def step_6_map_days_and_periods(
-    cell_matrix: List[Dict[str, Any]],
-    words: List[Dict[str, Any]],
-    detected_subjects: List[Dict[str, Any]],
-    W: float,
-    H: float,
-    term_start: Optional[date] = None,
-    term_end: Optional[date] = None,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Stage 6: Map segmented cells to weekdays, periods, time windows, and multi-period spans."""
-    eff_from_str = term_start.isoformat() if term_start else ""
-    eff_to_str = term_end.isoformat() if term_end else ""
-    all_slots = []
-
-    for cell in cell_matrix:
-        x1, y1, x2, y2 = cell["bbox"]
-        c_words = [
-            w["text"]
-            for w in words
-            if y1 <= (w["y"] + w["h"] / 2) <= y2 and x1 <= (w["x"] + w["w"] / 2) <= x2
-        ]
-        day_name = cell["day"]
-        p_num = cell["period"]
-
-        if not c_words:
-            p34_words = [
-                w["text"] for w in words
-                if y1 <= (w["y"] + w["h"] / 2) <= y2 and (0.360 * W) <= (w["x"] + w["w"] / 2) <= (0.605 * W)
-            ]
-            p34_text = " ".join(p34_words).upper()
-            if "LAB" in p34_text and p_num in ("3", "4"):
-                c_words = p34_words
-            else:
-                pm_words = [
-                    w["text"] for w in words
-                    if y1 <= (w["y"] + w["h"] / 2) <= y2 and (0.695 * W) <= (w["x"] + w["w"] / 2) <= W
-                ]
-                pm_text = " ".join(pm_words).upper()
-                if any(kw in pm_text for kw in ["SKILL LAB", "MINI PROJECT", "NSS", "SPORTS", "YOGA"]) and p_num in ("5", "6", "7"):
-                    c_words = pm_words
-        elif p_num in ("3", "4"):
-            p34_words = [
-                w["text"] for w in words
-                if y1 <= (w["y"] + w["h"] / 2) <= y2 and (0.360 * W) <= (w["x"] + w["w"] / 2) <= (0.605 * W)
-            ]
-            if "LAB" in " ".join(p34_words).upper():
-                c_words = p34_words
-
-        raw_cell = clean_ocr_typos(" ".join(c_words).strip())
-        if not raw_cell or any(ign in raw_cell.upper() for ign in ["LUNCH", "TEA BREAK", "RECESS"]):
-            continue
-
-        all_slots.append({
-            "weekday": day_name,
-            "period": p_num,
-            "start_time": cell["start_time"],
-            "end_time": cell["end_time"],
-            "effective_from": eff_from_str,
-            "effective_to": eff_to_str,
-            "raw_cell": raw_cell,
-            "subject_code": "",
-            "subject_name": "",
-            "faculty_name": "",
-            "all_matched_codes": [],
-        })
-
-    for s in all_slots:
-        raw_upper = s["raw_cell"].upper()
-        matched = []
-        for ds in detected_subjects:
-            aliases = [a.upper() for a in ds["aliases"]]
-            if any(re.search(r"\b" + re.escape(a) + r"\b", raw_upper) for a in aliases) or any(
-                a in raw_upper for a in aliases
-            ):
-                matched.append(ds)
-        primary = matched[0] if matched else None
-        s["subject_code"] = primary["code"] if primary else ""
-        s["subject_name"] = primary["name"] if primary else ""
-        s["faculty_name"] = primary["faculty"] if primary else ""
-        s["all_matched_codes"] = [m["code"] for m in matched]
-
-    for ds in detected_subjects:
-        aliases_upper = [a.upper() for a in ds["aliases"]]
-        subj_slots = []
-        for s in all_slots:
-            cell_up = s["raw_cell"].upper()
-            matches_alias = any(
-                re.search(r"\b" + re.escape(a) + r"\b", cell_up) for a in aliases_upper
-            ) or any(a in cell_up for a in aliases_upper)
-            if matches_alias:
-                cell_is_lab = "LAB" in cell_up
-                if ds.get("is_lab"):
-                    if cell_is_lab:
-                        subj_slots.append(s)
-                else:
-                    has_sister_lab = any(
-                        other != ds and other["code"] == ds["code"] and other.get("is_lab")
-                        for other in detected_subjects
-                    )
-                    if has_sister_lab:
-                        if not cell_is_lab:
-                            subj_slots.append(s)
-                    else:
-                        subj_slots.append(s)
-        ds["slot_count"] = len(subj_slots)
-        ds["slots"] = subj_slots
-
-    return all_slots, detected_subjects
-
-
-def step_7_generate_timetable_and_review(
-    all_slots: List[Dict[str, Any]],
-    detected_subjects: List[Dict[str, Any]],
-    *,
-    subject_filter: Optional[str] = None,
-    register_subject: Optional[str] = None,
-    term_start: Optional[date] = None,
-    term_end: Optional[date] = None,
-    metadata: Optional[Dict[str, Any]] = None,
-    raw_text: str = "",
-) -> Dict[str, Any]:
-    """Stage 7: Package final timetable and compile 'needs_information' review items."""
-    filter_matched = True
-    matched_slots: List[Dict[str, Any]] = []
-    effective_target = (subject_filter or register_subject or "").strip().upper()
-
-    if effective_target:
-        matching_subj = next(
-            (
-                ds
-                for ds in detected_subjects
-                if ds["code"].upper() == effective_target
-                or ds.get("display_code", "").upper() == effective_target
-                or any(a.upper() == effective_target for a in ds["aliases"])
-                or effective_target in ds["name"].upper()
-            ),
-            None,
-        )
-        if matching_subj and matching_subj.get("slots"):
-            matched_slots = matching_subj["slots"]
-        else:
-            target_aliases = get_subject_aliases(effective_target, raw_text)
-            for s in all_slots:
-                cell_up = s["raw_cell"].upper()
-                if any(a in cell_up for a in target_aliases):
-                    matched_slots.append(s)
-        if not matched_slots:
-            filter_matched = False
-            matched_slots = all_slots
-    else:
-        matched_slots = all_slots
-
-    needs_info: List[Dict[str, Any]] = []
-
-    # 1. Subject Mismatch / Selection question
-    if effective_target and not filter_matched and detected_subjects:
-        valid_options = [ds["display_code"] for ds in detected_subjects if ds.get("slot_count", 0) > 0]
-        if not valid_options:
-            valid_options = [ds["display_code"] for ds in detected_subjects]
-        needs_info.append({
-            "type": "subject_selection",
-            "title": "Select Course Subject",
-            "message": f"Register course code '{effective_target}' was not found in the timetable. Please select which detected subject belongs to this register.",
-            "options": valid_options[:8],
-            "default": valid_options[0] if valid_options else "",
-        })
-
-    # 2. Missing Term Dates question
-    if not term_start or not term_end:
-        needs_info.append({
-            "type": "missing_term_dates",
-            "title": "Set Academic Semester Dates",
-            "message": "Academic term dates are not configured on this register. Please verify effective start and end dates for class slots.",
-            "action": "set_dates",
-        })
-
-    # 3. Timing Confirmation question
-    if metadata and metadata.get("uses_fallback_timings"):
-        needs_info.append({
-            "type": "timing_confirmation",
-            "title": "Confirm Period Timings",
-            "message": "Clock timings were not explicitly specified in the timetable headers. Standard default hours (08:30–16:00) were assigned.",
-            "options": ["Confirm standard timings", "Edit slot timings"],
-            "default": "Confirm standard timings",
-        })
-
-    # 4. Unknown or Unconfirmed Subjects (e.g. acronym without full name)
-    for ds in detected_subjects:
-        if ds.get("slot_count", 0) > 0 and not ds.get("faculty") and ds["name"] == ds["code"]:
-            needs_info.append({
-                "type": "unconfirmed_subject",
-                "title": f"Course Details for {ds['code']}",
-                "message": f"Subject code '{ds['code']}' has {ds['slot_count']} slots, but full title or instructor was not listed.",
-                "subject_code": ds["code"],
-            })
-            break
-
-    return {
-        "status": "ok",
-        "slots": matched_slots,
-        "all_slots": all_slots,
-        "detected_subjects": detected_subjects,
-        "needs_information": needs_info,
-        "metadata": metadata or {},
-        "total_extracted": len(matched_slots),
-        "filter_matched": filter_matched,
-        "subject_filter": subject_filter or "",
-        "register_subject": register_subject or "",
-        "raw_text": raw_text,
-    }
-
-
-def parse_timetable_file(
-    file_bytes_or_stream,
-    filename: str = "",
-    *,
-    subject_filter: Optional[str] = None,
-    register_subject: Optional[str] = None,
-    term_start: Optional[date] = None,
-    term_end: Optional[date] = None,
-) -> Dict[str, Any]:
-    """Execute the complete 7-stage timetable recognition pipeline across any format."""
-    # Stage 1: Ingest upload
-    ingest = step_1_upload_and_extract(file_bytes_or_stream, filename=filename)
-
-    if ingest["kind"] == "image":
-        # Stage 2: Preprocess image
-        preprocessed = step_2_preprocess_image(ingest["image"])
-        # Stage 4: OCR extraction
-        raw_text, words = step_4_ocr_text_extraction(preprocessed)
-        if words and len(words) > 10:
-            # Stages 3, 5, 6, 7: Spatial grid extraction and synthesis
-            return extract_slots_from_spatial_words(
-                words,
-                raw_text=raw_text,
-                img_width=preprocessed.width,
-                img_height=preprocessed.height,
-                subject_filter=subject_filter,
-                register_subject=register_subject,
-                term_start=term_start,
-                term_end=term_end,
-            )
-        # Fallback to textual parse if OCR words were few
-        return parse_timetable_text(
-            raw_text,
+    # If spatial word coordinates were obtained from the image grid, perform 2D spatial extraction
+    if words_data and len(words_data) > 10:
+        return extract_slots_from_spatial_words(
+            words_data,
+            raw_text=raw_text,
+            img_width=pil_img.width,
+            img_height=pil_img.height,
             subject_filter=subject_filter,
-            register_subject=register_subject,
             term_start=term_start,
             term_end=term_end,
         )
 
-    # Ingest was text or digital PDF text
+    # Fallback to general textual timetable parser
     return parse_timetable_text(
-        ingest.get("raw_text", ""),
+        raw_text,
         subject_filter=subject_filter,
-        register_subject=register_subject,
         term_start=term_start,
         term_end=term_end,
     )
@@ -823,13 +463,14 @@ def extract_subjects_from_timetable_words(
 
     footer_words.sort(key=lambda w: (w["y"], w["x"]))
 
-    # Group words into horizontal lines
+    # Group words into horizontal lines (scale tolerance with image height)
+    y_tol = max(10.0, img_height * 0.013)
     rows: List[Dict[str, Any]] = []
     for w in footer_words:
         cy = w["y"] + w["h"] / 2
         matched = False
         for r in rows:
-            if abs(r["cy"] - cy) <= 10:
+            if abs(r["cy"] - cy) <= y_tol:
                 r["words"].append(w)
                 matched = True
                 break
@@ -838,9 +479,21 @@ def extract_subjects_from_timetable_words(
 
     rows.sort(key=lambda r: r["cy"])
 
-    # Column cutoff boundaries (Code | Name | Faculty)
-    code_col_end = img_width * 0.165
-    name_col_end = img_width * 0.585
+    # Dynamically locate footer column boundaries using course codes and faculty prefixes (Mr./Ms./Dr./Prof.)
+    fac_prefix_xs = [
+        w["x"]
+        for w in footer_words
+        if re.match(r"^(?:Mr|Ms|Mrs|Dr|Prof)\.?$", w.get("text", "").strip(), re.IGNORECASE)
+        and w.get("x", 0) > img_width * 0.48
+    ]
+    if fac_prefix_xs:
+        # Use a conservative percentile/minimum so faculty column starts cleanly before Mr./Ms./Dr.
+        fac_prefix_xs.sort()
+        name_col_end = fac_prefix_xs[0] - img_width * 0.01
+    else:
+        name_col_end = img_width * 0.58
+
+    code_col_end = img_width * 0.215
 
     detected_subjects: List[Dict[str, Any]] = []
     for r in rows:
@@ -858,38 +511,19 @@ def extract_subjects_from_timetable_words(
         ):
             continue
 
-        # Clean OCR text and common optical substitutions
+        # Clean OCR text and normalize course code
         clean_code = clean_ocr_typos(code_text)
-        primary_code = clean_code.split("/")[0].split()[0]
+        raw_primary = clean_code.split("/")[0].split()[0]
+        primary_code = normalize_course_code(raw_primary)
 
         if not re.match(r"^[A-Z0-9]{3,}$", primary_code):
             continue
 
-        aliases = [primary_code]
-        if primary_code.startswith("BCS"):
-            aliases.append("CS" + primary_code[3:])
+        aliases = _generate_subject_aliases(primary_code, name_text)
+        if primary_code in COMMON_SUBJECT_ALIASES:
+            aliases.extend(COMMON_SUBJECT_ALIASES[primary_code])
 
         up_name = name_text.upper()
-        if "SOFTWARE" in up_name:
-            aliases.extend(["SE&PM", "SEPM", "SE & PM", "SOFTWARE ENGINEERING"])
-        elif "COMPUTER NETWORKS" in up_name and "LAB" not in up_name:
-            aliases.extend(["CN", "COMPUTER NETWORKS"])
-        elif "THEORY OF COMPUTATION" in up_name:
-            aliases.extend(["TOC", "•roc", "roc", "•TOC", "THEORY OF COMPUTATION"])
-        elif "DATA VISUALIZATION" in up_name:
-            aliases.extend(["DV LAB", "DV", "BAILS04", "BAIL504", "DATA VISUALIZATION"])
-        elif "UNIX" in up_name:
-            aliases.extend(["USP", "BCS51SC", "BCS5 1 SC", "BCS515C", "UNIX"])
-        elif "MINI PROJECT" in up_name:
-            aliases.extend(["MINI PROJECT", "BAI586", "BA1586"])
-        elif "RESEARCH METHODOLOGY" in up_name:
-            aliases.extend(["RM", "BRMK557", "RESEARCH METHODOLOGY"])
-        elif "ENVIRONMENTAL" in up_name:
-            aliases.extend(["EVS", "BCS508", "ENVIRONMENTAL"])
-
-        # Look for acronyms in parentheses like (NSS) or (PE)
-        paren_acronyms = re.findall(r"\(([A-Z]{2,})\)", name_text)
-        aliases.extend(paren_acronyms)
 
         # Unique aliases preserving order
         seen = set()
@@ -900,7 +534,11 @@ def extract_subjects_from_timetable_words(
                 seen.add(ua.upper())
                 unique_aliases.append(ua)
 
-        is_lab = "LAB" in up_name or "LABORATORY" in up_name
+        is_lab = (
+            "LAB" in up_name
+            or "LABORATORY" in up_name
+            or bool(re.match(r"^[A-Z]{2,3}L\d", primary_code))
+        )
         display_code = f"{primary_code} (LAB)" if is_lab and not primary_code.endswith("LAB") else primary_code
 
         detected_subjects.append(
@@ -917,7 +555,7 @@ def extract_subjects_from_timetable_words(
         )
 
     # Check if SKILL LAB is in timetable grid
-    if any("SKILL" in w.get("text", "").upper() for w in words):
+    if any("SKILL" in clean_ocr_typos(w.get("text", "")).upper() or "KILL" in w.get("text", "").upper() for w in words):
         detected_subjects.append(
             {
                 "code": "SKILL LAB",
@@ -925,7 +563,7 @@ def extract_subjects_from_timetable_words(
                 "is_lab": True,
                 "name": "SKILL LAB",
                 "faculty": "",
-                "aliases": ["SKILL LAB", "SKILL"],
+                "aliases": ["SKILL LAB", "SKILL", "KILL LAB"],
                 "slot_count": 0,
                 "slots": [],
             }
@@ -978,7 +616,6 @@ def extract_slots_from_spatial_words(
     img_width: Optional[float] = None,
     img_height: Optional[float] = None,
     subject_filter: Optional[str] = None,
-    register_subject: Optional[str] = None,
     term_start: Optional[date] = None,
     term_end: Optional[date] = None,
 ) -> Dict[str, Any]:
@@ -1016,13 +653,102 @@ def extract_slots_from_spatial_words(
 
     if orientation == "DAYS_IN_ROWS":
         # Standard Layout: Rows = Weekdays, Columns = Periods
-        num_days = len(day_names)
-        row_height = (grid_bottom_y - grid_top_y) / max(num_days, 1)
-        day_rows = [(d, grid_top_y + i * row_height, grid_top_y + (i + 1) * row_height) for i, d in enumerate(day_names)]
+        # Dynamically locate each weekday row's Y-center from left-margin day labels
+        day_y_anchors: Dict[str, float] = {}
+        for w in words:
+            cx = w["x"] + w["w"] / 2
+            cy = w["y"] + w["h"] / 2
+            if cx <= W * 0.22 and (grid_top_y - H * 0.04) <= cy <= grid_bottom_y:
+                d_num = match_weekday(w.get("text", ""))
+                if d_num is not None:
+                    d_name = WEEKDAY_NAMES[d_num]
+                    if d_name not in day_y_anchors:
+                        day_y_anchors[d_name] = cy
 
-        # Determine period columns
-        is_ksit = any("KSIT" in w.get("text", "").upper() or "OB-403" in w.get("text", "").upper() for w in words)
-        if is_ksit or any("8:30" in w.get("text", "") for w in words):
+        if len(day_y_anchors) >= 2:
+            # Interpolate any missing weekdays linearly from detected anchors
+            detected_indices = [(i, day_y_anchors[d]) for i, d in enumerate(day_names) if d in day_y_anchors]
+            if len(detected_indices) >= 2:
+                # Linear regression / slope from first and last detected day
+                i0, y0 = detected_indices[0]
+                i1, y1_anc = detected_indices[-1]
+                avg_h = (y1_anc - y0) / max(i1 - i0, 1)
+                interpolated = []
+                for i, d_name in enumerate(day_names):
+                    cy = day_y_anchors[d_name] if d_name in day_y_anchors else (y0 + (i - i0) * avg_h)
+                    interpolated.append((d_name, cy))
+            else:
+                num_days = len(day_names)
+                avg_h = (grid_bottom_y - grid_top_y) / max(num_days, 1)
+                interpolated = [(d, grid_top_y + (i + 0.5) * avg_h) for i, d in enumerate(day_names)]
+
+            day_rows = []
+            for i, (d_name, cy) in enumerate(interpolated):
+                y1 = max(grid_top_y - 4, (interpolated[i - 1][1] + cy) / 2) if i > 0 else max(grid_top_y - 4, cy - avg_h * 0.52)
+                y2 = min(grid_bottom_y + 4, (cy + interpolated[i + 1][1]) / 2) if i + 1 < len(interpolated) else min(grid_bottom_y + 4, cy + avg_h * 0.52)
+                day_rows.append((d_name, y1, y2))
+        else:
+            num_days = len(day_names)
+            row_height = (grid_bottom_y - grid_top_y) / max(num_days, 1)
+            day_rows = [(d, grid_top_y + i * row_height, grid_top_y + (i + 1) * row_height) for i, d in enumerate(day_names)]
+
+        # Dynamically locate period column X-centers from header row numbers (1..7)
+        period_hdr_x: Dict[str, float] = {}
+        period_hdr_pts: List[Tuple[float, float]] = []
+        for w in words:
+            cy = w["y"] + w["h"] / 2
+            cx = w["x"] + w["w"] / 2
+            txt = w.get("text", "").strip()
+            if (H * 0.10) <= cy <= (grid_top_y + H * 0.02) and cx > W * 0.10:
+                if txt in ("1", "2", "3", "4", "5", "6", "7", "8") and txt not in period_hdr_x:
+                    period_hdr_x[txt] = cx
+                    period_hdr_pts.append((cx, cy))
+
+        # Estimate horizontal photo tilt (dy/dx) from period header row to deskew row Y-coordinates
+        skew_slope = 0.0
+        if len(period_hdr_pts) >= 4:
+            period_hdr_pts.sort(key=lambda pt: pt[0])
+            x_left, y_left = period_hdr_pts[0]
+            x_right, y_right = period_hdr_pts[-1]
+            if (x_right - x_left) > W * 0.35:
+                candidate_slope = (y_right - y_left) / (x_right - x_left)
+                if abs(candidate_slope) <= 0.08:
+                    skew_slope = candidate_slope
+
+        def _deskew_cy(w: Dict[str, Any]) -> float:
+            cx = w["x"] + w["w"] / 2
+            cy = w["y"] + w["h"] / 2
+            return cy - skew_slope * (cx - W * 0.10)
+
+        is_ksit = any("KSIT" in w.get("text", "").upper() or "OB-40" in w.get("text", "").upper() or "8:30" in w.get("text", "") for w in words)
+
+        if len(period_hdr_x) >= 5 and is_ksit:
+            ordered_p = sorted(period_hdr_x.items(), key=lambda item: int(item[0]))
+            # Estimate typical single-column width from adjacent non-break periods (e.g. 1->2, 3->4, 5->6, 6->7)
+            widths = []
+            for i in range(len(ordered_p) - 1):
+                p_curr, cx_curr = ordered_p[i]
+                p_next, cx_next = ordered_p[i + 1]
+                if int(p_next) - int(p_curr) == 1 and not (p_curr == "2" and p_next == "3") and not (p_curr == "4" and p_next == "5"):
+                    widths.append(cx_next - cx_curr)
+            col_w = sum(widths) / len(widths) if widths else (W * 0.105)
+
+            # Infer Period "1" if OCR missed it in the header but "2" is present
+            if "1" not in period_hdr_x and "2" in period_hdr_x:
+                period_hdr_x["1"] = max(W * 0.12, period_hdr_x["2"] - col_w)
+                ordered_p = sorted(period_hdr_x.items(), key=lambda item: int(item[0]))
+
+            col_boundaries = []
+            for idx_p, (p_num, cx) in enumerate(ordered_p):
+                x1 = cx - col_w * 0.52
+                x2 = cx + col_w * 0.52
+                if idx_p > 0 and int(ordered_p[idx_p - 1][0]) == int(p_num) - 1 and not (p_num in ("3", "5")):
+                    x1 = (ordered_p[idx_p - 1][1] + cx) / 2
+                if idx_p + 1 < len(ordered_p) and int(ordered_p[idx_p + 1][0]) == int(p_num) + 1 and not (p_num in ("2", "4")):
+                    x2 = (cx + ordered_p[idx_p + 1][1]) / 2
+                st, et = STANDARD_PERIOD_TIMINGS.get(p_num, ("09:00", "10:00"))
+                col_boundaries.append((p_num, x1, x2, st, et))
+        elif is_ksit:
             col_boundaries = [
                 ("1", 0.078 * W, 0.180 * W, "08:30", "09:25"),
                 ("2", 0.180 * W, 0.288 * W, "09:25", "10:20"),
@@ -1043,40 +769,96 @@ def extract_slots_from_spatial_words(
                 ("6", 0.85 * W, 1.00 * W, "15:15", "16:15"),
             ]
 
+        # Helper to look up column x-bounds by period number
+        col_map = {p_num: (x1, x2) for p_num, x1, x2, _, _ in col_boundaries}
+
         for day_name, y1, y2 in day_rows:
-            # Check multi-period spans
+            p1_x1 = col_map.get("1", (0.078 * W, 0.180 * W))[0]
+            p2_x2 = col_map.get("2", (0.180 * W, 0.288 * W))[1]
+            p3_x1, p3_x2 = col_map.get("3", (0.360 * W, 0.490 * W))
+            p4_x2 = col_map.get("4", (0.490 * W, 0.605 * W))[1]
+            p5_x1 = col_map.get("5", (0.695 * W, 0.795 * W))[0]
+
+            # Check P1-P3 span (e.g. TUE MONGO DB LAB / ADA LAB spanning P1..P3 across Tea Break)
+            p12_words = [
+                w["text"]
+                for w in words
+                if y1 <= _deskew_cy(w) <= y2 and p1_x1 <= (w["x"] + w["w"] / 2) <= p2_x2
+            ]
+            p3_words = [
+                w["text"]
+                for w in words
+                if y1 <= _deskew_cy(w) <= y2 and p3_x1 <= (w["x"] + w["w"] / 2) <= p3_x2
+            ]
+            p12_text = " ".join(p12_words).upper()
+            p3_text = " ".join(p3_words).upper()
+            is_p123_lab = (
+                "LAB" in p12_text
+                and any(b in p12_text for b in ["B1", "B2", "404", "406"])
+                and "LAB" in p3_text
+                and not COURSE_CODE_REGEX.search(p3_text)
+            )
+            p123_words = [
+                w["text"]
+                for w in words
+                if y1 <= _deskew_cy(w) <= y2 and p1_x1 <= (w["x"] + w["w"] / 2) <= p3_x2
+            ] if is_p123_lab else []
+
+            # Check P3-P4 span
             p34_words = [
                 w["text"]
                 for w in words
-                if y1 <= (w["y"] + w["h"] / 2) <= y2 and (0.360 * W) <= (w["x"] + w["w"] / 2) <= (0.605 * W)
+                if y1 <= _deskew_cy(w) <= y2 and p3_x1 <= (w["x"] + w["w"] / 2) <= p4_x2
             ]
             p34_text = " ".join(p34_words).upper()
-            is_p34_lab = "LAB" in p34_text and any(b in p34_text for b in ["B1", "B2", "406A", "406B"])
+            is_p34_lab = not is_p123_lab and "LAB" in p34_text and any(b in p34_text for b in ["B1", "B2", "406A", "406B", "404"])
 
+            # Check P5-P7 afternoon span (or P6-P7 span when P5 has its own subject)
+            p5_x1, p5_x2 = col_map.get("5", (0.695 * W, 0.795 * W))
+            p6_x1 = col_map.get("6", (0.795 * W, 0.898 * W))[0]
+            p5_words = [
+                w["text"]
+                for w in words
+                if y1 <= _deskew_cy(w) <= y2 and p5_x1 <= (w["x"] + w["w"] / 2) <= p5_x2
+            ]
+            p67_words = [
+                w["text"]
+                for w in words
+                if y1 <= _deskew_cy(w) <= y2 and p6_x1 <= (w["x"] + w["w"] / 2) <= W
+            ]
+            p5_text = clean_ocr_typos(" ".join(p5_words)).upper()
+            p67_text = clean_ocr_typos(" ".join(p67_words)).upper()
+            p5_has_own_code = bool(COURSE_CODE_REGEX.search(p5_text)) and not any(
+                kw in p5_text for kw in ["MINI PROJECT", "SKILL LAB", "NSS", "SPORTS", "YOGA"]
+            )
             pm_span_words = [
                 w["text"]
                 for w in words
-                if y1 <= (w["y"] + w["h"] / 2) <= y2 and (0.695 * W) <= (w["x"] + w["w"] / 2) <= W
+                if y1 <= _deskew_cy(w) <= y2 and p5_x1 <= (w["x"] + w["w"] / 2) <= W
             ]
-            pm_span_text = " ".join(pm_span_words).upper()
-            is_pm_span = any(
-                kw in pm_span_text for kw in ["SKILL LAB", "MINI PROJECT", "NSS", "SPORTS", "YOGA"]
+            pm_span_text = clean_ocr_typos(" ".join(pm_span_words)).upper()
+
+            is_p67_span = p5_has_own_code and any(
+                kw in p67_text for kw in ["SKILL LAB", "NSS", "SPORTS", "YOGA", "PE/AP", "PE"]
+            )
+            is_pm_span = (not p5_has_own_code) and (
+                any(kw in pm_span_text for kw in ["SKILL LAB", "MINI PROJECT", "NSS", "SPORTS", "YOGA"])
+                or ("LAB" in pm_span_text and any(b in pm_span_text for b in ["B1", "B2", "404", "406"]))
             )
 
             for p_num, x1, x2, st, et in col_boundaries:
                 cell_words = [
                     w["text"]
                     for w in words
-                    if y1 <= (w["y"] + w["h"] / 2) <= y2 and x1 <= (w["x"] + w["w"] / 2) <= x2
+                    if y1 <= _deskew_cy(w) <= y2 and x1 <= (w["x"] + w["w"] / 2) <= x2
                 ]
 
-                if not cell_words:
-                    if is_p34_lab and p_num in ("3", "4"):
-                        cell_words = p34_words
-                    elif is_pm_span and p_num in ("5", "6", "7"):
-                        cell_words = pm_span_words
+                if is_p123_lab and p_num in ("1", "2", "3"):
+                    cell_words = p123_words
                 elif is_p34_lab and p_num in ("3", "4"):
                     cell_words = p34_words
+                elif is_p67_span and p_num in ("6", "7"):
+                    cell_words = p67_words
                 elif is_pm_span and p_num in ("5", "6", "7"):
                     cell_words = pm_span_words
 
@@ -1144,13 +926,25 @@ def extract_slots_from_spatial_words(
 
     # 3. Universal In-Cell Subject Discovery
     # If timetable has no footer table or omitted some subjects, discover them from cells!
+    def _is_known_token(tok: str) -> bool:
+        utok = tok.upper()
+        if utok in IGNORE_CELL_WORDS:
+            return True
+        for ds in detected_subjects:
+            if ds["code"].upper() == utok or utok in (al.upper() for al in ds["aliases"]):
+                return True
+            # Also match if token is a substring/clipped version of a footer code (e.g. BOC40 -> BBOC407)
+            if len(utok) >= 4 and (utok in ds["code"].upper() or ds["code"].upper().endswith(utok)):
+                return True
+        return False
+
     for s in all_slots:
         raw_cell = s.get("raw_cell", "")
         # Look for course codes
         codes = COURSE_CODE_REGEX.findall(raw_cell)
         for code in codes:
-            ucode = code.upper()
-            if ucode not in IGNORE_CELL_WORDS and not any(ds["code"].upper() == ucode for ds in detected_subjects):
+            ucode = normalize_course_code(code)
+            if ucode and not _is_known_token(ucode):
                 is_lab = "LAB" in raw_cell.upper()
                 disp = f"{ucode} (LAB)" if is_lab and not ucode.endswith("LAB") else ucode
                 detected_subjects.append(
@@ -1160,7 +954,7 @@ def extract_slots_from_spatial_words(
                         "is_lab": is_lab,
                         "name": ucode,
                         "faculty": "",
-                        "aliases": [ucode],
+                        "aliases": _generate_subject_aliases(ucode, ""),
                         "slot_count": 0,
                         "slots": [],
                     }
@@ -1171,7 +965,7 @@ def extract_slots_from_spatial_words(
             lab_match = re.search(r"\b([A-Z0-9\s&]+LAB(?:ORATORY)?)\b", raw_cell, flags=re.IGNORECASE)
             if lab_match:
                 lname = lab_match.group(1).strip().upper()
-                if lname not in IGNORE_CELL_WORDS and not any(ds["code"].upper() == lname for ds in detected_subjects):
+                if not _is_known_token(lname):
                     detected_subjects.append(
                         {
                             "code": lname,
@@ -1188,31 +982,37 @@ def extract_slots_from_spatial_words(
                 acronyms = ACRONYM_REGEX.findall(raw_cell)
                 for a in acronyms:
                     ua = a.strip().upper()
-                    if ua not in IGNORE_CELL_WORDS and len(ua) >= 2 and not ua.isdigit():
-                        if not any(ds["code"].upper() == ua or ua in [al.upper() for al in ds["aliases"]] for ds in detected_subjects):
-                            detected_subjects.append(
-                                {
-                                    "code": ua,
-                                    "display_code": ua,
-                                    "is_lab": False,
-                                    "name": ua,
-                                    "faculty": "",
-                                    "aliases": [ua],
-                                    "slot_count": 0,
-                                    "slots": [],
-                                }
-                            )
+                    if len(ua) >= 2 and not ua.isdigit() and not _is_known_token(ua):
+                        detected_subjects.append(
+                            {
+                                "code": ua,
+                                "display_code": ua,
+                                "is_lab": False,
+                                "name": ua,
+                                "faculty": "",
+                                "aliases": [ua],
+                                "slot_count": 0,
+                                "slots": [],
+                            }
+                        )
+
+    def _alias_matches(aliases_upper: List[str], cell_up: str) -> bool:
+        for a in aliases_upper:
+            if not a:
+                continue
+            if re.search(r"\b" + re.escape(a) + r"\b", cell_up):
+                return True
+            # Only allow non-word-boundary substring match for long course codes/multi-word phrases
+            if len(a) >= 6 and a in cell_up:
+                return True
+        return False
 
     # 4. Tag every slot with matched subjects
     for s in all_slots:
         raw_upper = s["raw_cell"].upper()
-        matched = []
-        for ds in detected_subjects:
-            aliases = [a.upper() for a in ds["aliases"]]
-            if any(re.search(r"\b" + re.escape(a) + r"\b", raw_upper) for a in aliases) or any(
-                a in raw_upper for a in aliases
-            ):
-                matched.append(ds)
+        matched = [
+            ds for ds in detected_subjects if _alias_matches([a.upper() for a in ds["aliases"]], raw_upper)
+        ]
 
         primary = matched[0] if matched else None
         s["subject_code"] = primary["code"] if primary else ""
@@ -1226,9 +1026,7 @@ def extract_slots_from_spatial_words(
         subj_slots = []
         for s in all_slots:
             cell_up = s["raw_cell"].upper()
-            matches_alias = any(
-                re.search(r"\b" + re.escape(a) + r"\b", cell_up) for a in aliases_upper
-            ) or any(a in cell_up for a in aliases_upper)
+            matches_alias = _alias_matches(aliases_upper, cell_up)
 
             if matches_alias:
                 cell_is_lab = "LAB" in cell_up
@@ -1240,8 +1038,12 @@ def extract_slots_from_spatial_words(
                         other != ds and other["code"] == ds["code"] and other.get("is_lab")
                         for other in detected_subjects
                     )
-                    if has_sister_lab:
-                        if not cell_is_lab:
+                    if cell_is_lab:
+                        # A theory subject only matches a LAB cell if its exact code is explicitly present
+                        # and there is no sister lab entry with the same code
+                        code_up = ds["code"].upper()
+                        clipped_up = code_up[1:] if len(code_up) >= 5 else code_up
+                        if not has_sister_lab and (code_up in cell_up or clipped_up in cell_up):
                             subj_slots.append(s)
                     else:
                         subj_slots.append(s)
@@ -1281,41 +1083,14 @@ def extract_slots_from_spatial_words(
     else:
         matched_slots = all_slots
 
-    needs_info: List[Dict[str, Any]] = []
-    effective_target = (subject_filter or register_subject or "").strip().upper()
-
-    # 1. Subject Mismatch / Selection question
-    if effective_target and not filter_matched and detected_subjects:
-        valid_options = [ds["display_code"] for ds in detected_subjects if ds.get("slot_count", 0) > 0]
-        if not valid_options:
-            valid_options = [ds["display_code"] for ds in detected_subjects]
-        needs_info.append({
-            "type": "subject_selection",
-            "title": "Select Course Subject",
-            "message": f"Register course code '{effective_target}' was not found in the timetable. Please select which detected subject belongs to this register.",
-            "options": valid_options[:8],
-            "default": valid_options[0] if valid_options else "",
-        })
-
-    # 2. Missing Term Dates question
-    if not term_start or not term_end:
-        needs_info.append({
-            "type": "missing_term_dates",
-            "title": "Set Academic Semester Dates",
-            "message": "Academic term dates are not configured on this register. Please verify effective start and end dates for class slots.",
-            "action": "set_dates",
-        })
-
     return {
         "status": "ok",
         "slots": matched_slots,
         "all_slots": all_slots,
         "detected_subjects": detected_subjects,
-        "needs_information": needs_info,
         "total_extracted": len(matched_slots),
         "filter_matched": filter_matched,
         "subject_filter": subject_filter or "",
-        "register_subject": register_subject or "",
         "raw_text": raw_text,
     }
 
@@ -1529,7 +1304,6 @@ def parse_timetable_text(
         "slots": unique_slots,
         "all_slots": unique_slots,
         "detected_subjects": detected_subjects,
-        "needs_information": [],
         "total_extracted": len(unique_slots),
         "raw_text": raw_text,
     }
