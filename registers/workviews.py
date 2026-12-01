@@ -31,7 +31,6 @@ from registers.paste import FIELDS, preview_paste
 from registers.services import owned_register
 from scheduling.timetable_parser import (
     extract_text_from_pdf,
-    parse_timetable_file,
     parse_timetable_from_image,
     parse_timetable_text,
 )
@@ -209,6 +208,30 @@ def workspace(request, register_id, tab):
                     request, "All rows applied. Existing rows not in the paste were kept."
                 )
                 return redirect("register-workspace", register_id=register.pk, tab=tab)
+            elif action == "quick_add_test" and tab == "sessions" and operation.is_valid():
+                from datetime import time as dt_time
+
+                test_num = int(request.POST.get("test_number", 1))
+                sched_date = parse_date(request.POST.get("scheduled_date"))
+                period_val = (request.POST.get("period") or "1").strip()
+                st_val = dt_time.fromisoformat(request.POST.get("start_time", "09:00"))
+                et_val = dt_time.fromisoformat(request.POST.get("end_time", "10:00"))
+                save_session(
+                    request.user,
+                    register.pk,
+                    values={
+                        "kind": "test",
+                        "test_number": test_num,
+                        "scheduled_date": sched_date,
+                        "period": period_val,
+                        "start_time": st_val,
+                        "end_time": et_val,
+                        "status": "planned",
+                    },
+                    **operation.operation(),
+                )
+                messages.success(request, f"Internal Test {test_num} added for {sched_date}.")
+                return redirect("register-workspace", register_id=register.pk, tab="sessions")
             elif action == "schedule_preview" and operation.is_valid():
                 preview = preview_rebuild(
                     register, effective_from=date.fromisoformat(request.POST["effective_from"])
@@ -429,6 +452,19 @@ def workspace(request, register_id, tab):
             )
             for s in register.sessions.select_related("lesson")
         ]
+        context["lesson_count"] = register.lessons.count()
+        context["timetable_count"] = register.timetable_entries.count()
+        context["existing_test_numbers"] = set(
+            register.sessions.filter(kind="test").exclude(status="cancelled").values_list("test_number", flat=True)
+        )
+        seen_presets = set()
+        presets = []
+        for te in register.timetable_entries.order_by("start_time", "period"):
+            key = (te.period, te.start_time.strftime("%H:%M"), te.end_time.strftime("%H:%M"))
+            if key not in seen_presets:
+                seen_presets.add(key)
+                presets.append({"period": key[0], "start": key[1], "end": key[2]})
+        context["timetable_presets"] = presets
     elif tab == "holidays":
         context["headings"] = ["From", "Until", "Reason"]
         context["rows"] = [
@@ -607,7 +643,7 @@ def api_login_required(view_func):
 @never_cache
 @require_http_methods(["POST"])
 def parse_timetable_upload(request, register_id):
-    """Process an uploaded timetable file (PDF, image, text) with the 7-stage recognition engine.
+    """Process an uploaded timetable file (PDF, text) or image OCR.
     
     Parses day of week, periods, time windows, and detects subjects & faculty from timetable sheets.
     """
@@ -621,35 +657,46 @@ def parse_timetable_upload(request, register_id):
     uploaded_file = request.FILES.get("file")
 
     if uploaded_file:
-        try:
-            parsed = parse_timetable_file(
-                uploaded_file,
-                filename=uploaded_file.name,
-                subject_filter=subject_filter,
-                register_subject=register.subject_code,
-                term_start=register.term_start,
-                term_end=register.term_end,
-            )
-            return JsonResponse(
-                {
-                    "status": "ok",
-                    "slots": parsed.get("slots", []),
-                    "all_slots": parsed.get("all_slots", []),
-                    "detected_subjects": parsed.get("detected_subjects", []),
-                    "needs_information": parsed.get("needs_information", []),
-                    "metadata": parsed.get("metadata", {}),
-                    "total": parsed.get("total_extracted", len(parsed.get("slots", []))),
-                    "filter_matched": parsed.get("filter_matched", True),
-                    "raw_text": parsed.get("raw_text", "")[:3000],
-                    "subject_filter": subject_filter,
-                }
-            )
-        except Exception as e:
-            logger.exception("Timetable document parsing failed")
-            return JsonResponse(
-                {"status": "error", "message": f"Document recognition failed: {e}"},
-                status=400,
-            )
+        filename = uploaded_file.name.lower()
+        if filename.endswith(".pdf"):
+            try:
+                extracted = extract_text_from_pdf(uploaded_file)
+                raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+            except Exception as e:
+                logger.exception("PDF timetable extraction failed")
+                return JsonResponse({"status": "error", "message": f"Could not read PDF: {e}"}, status=400)
+        elif any(filename.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".webp", ".bmp"]):
+            try:
+                parsed = parse_timetable_from_image(
+                    uploaded_file,
+                    subject_filter=subject_filter,
+                    term_start=register.term_start,
+                    term_end=register.term_end,
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "slots": parsed.get("slots", []),
+                        "all_slots": parsed.get("all_slots", []),
+                        "detected_subjects": parsed.get("detected_subjects", []),
+                        "total": parsed.get("total_extracted", len(parsed.get("slots", []))),
+                        "filter_matched": parsed.get("filter_matched", True),
+                        "raw_text": parsed.get("raw_text", "")[:3000],
+                        "subject_filter": subject_filter,
+                    }
+                )
+            except Exception as e:
+                logger.exception("Image timetable OCR failed")
+                return JsonResponse(
+                    {"status": "error", "message": f"Image recognition failed: {e}"},
+                    status=400,
+                )
+        elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
+            try:
+                extracted = uploaded_file.read().decode("utf-8", errors="ignore")
+                raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Could not read text file: {e}"}, status=400)
 
     if not raw_text:
         return JsonResponse(
@@ -671,12 +718,10 @@ def parse_timetable_upload(request, register_id):
         {
             "status": "ok",
             "slots": parsed.get("slots", []),
-            "all_slots": parsed.get("all_slots", parsed.get("slots", [])),
-            "detected_subjects": parsed.get("detected_subjects", []),
-            "needs_information": parsed.get("needs_information", []),
-            "metadata": parsed.get("metadata", {}),
+            "all_slots": parsed.get("slots", []),
+            "detected_subjects": [],
             "total": parsed.get("total_extracted", len(parsed.get("slots", []))),
-            "filter_matched": parsed.get("filter_matched", True),
+            "filter_matched": True,
             "raw_text": raw_text[:3000],
             "subject_filter": subject_filter,
         }

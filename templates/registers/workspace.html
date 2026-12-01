@@ -347,15 +347,6 @@
       </div>
     </div>
 
-    <!-- Interactive Information Needed / Prompt Area -->
-    <div id="tt-needs-info-box" style="display: none; margin-bottom: 14px; padding: 12px 16px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; font-size: 13px; color: #1e40af;">
-      <div style="font-weight: 700; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-        <span>Information Needed & Confirmations:</span>
-      </div>
-      <div id="tt-needs-info-items" style="display: flex; flex-direction: column; gap: 8px;"></div>
-    </div>
-
     <!-- Mismatch Banner (if filter code was not in timetable) -->
     <div id="tt-mismatch-banner" style="display: none; margin-bottom: 14px; padding: 10px 14px; background: #fffbeb; border: 1px solid #fef08a; border-radius: 8px; font-size: 13px; color: #854d0e;">
       ℹ️ <strong>Note:</strong> No slots matched register code '<strong>{{ register.subject_code }}</strong>'. Showing all detected timetable slots. Click one of the subject chips above to filter for your subject.
@@ -688,46 +679,6 @@ document.addEventListener("DOMContentLoaded", function () {
       displaySlots(data.slots || []);
     }
 
-    // Render interactive Needs Information section if prompt/confirmation is required
-    const needsInfoBox = document.getElementById("tt-needs-info-box");
-    const needsInfoItems = document.getElementById("tt-needs-info-items");
-    const needsList = data.needs_information || [];
-    if (needsList.length > 0 && needsInfoBox && needsInfoItems) {
-      needsInfoBox.style.display = "block";
-      needsInfoItems.innerHTML = "";
-      needsList.forEach(item => {
-        const itemEl = document.createElement("div");
-        itemEl.style.cssText = "padding: 8px 12px; background: white; border-radius: 6px; border: 1px solid #dbeafe; display: flex; flex-direction: column; gap: 4px;";
-        let itemHtml = `<div><strong>${item.title || 'Attention'}:</strong> ${item.message}</div>`;
-        if (item.options && item.options.length > 0) {
-          itemHtml += `<div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px;">`;
-          item.options.forEach(opt => {
-            itemHtml += `<button type="button" class="button secondary small tt-opt-btn" style="padding: 2px 10px; font-size: 11px; font-weight: 600; border-color: #93c5fd; color: #1e40af;">${opt}</button>`;
-          });
-          itemHtml += `</div>`;
-        }
-        itemEl.innerHTML = itemHtml;
-        if (item.type === "subject_selection") {
-          itemEl.querySelectorAll(".tt-opt-btn").forEach(btn => {
-            btn.addEventListener("click", () => {
-              const optText = btn.textContent.trim().toUpperCase();
-              const match = (data.detected_subjects || []).find(ds =>
-                (ds.display_code || ds.code).toUpperCase() === optText ||
-                ds.code.toUpperCase() === optText
-              );
-              if (match) {
-                const idx = (data.detected_subjects || []).indexOf(match);
-                selectSubject(match, detectedChips.children[idx]);
-              }
-            });
-          });
-        }
-        needsInfoItems.appendChild(itemEl);
-      });
-    } else if (needsInfoBox) {
-      needsInfoBox.style.display = "none";
-    }
-
     resultsBox.style.display = "block";
     resultsBox.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -975,9 +926,22 @@ document.addEventListener("DOMContentLoaded", function () {
 {% if tab == 'sessions' and not register.archived_at %}
 <section class="panel spaced">
   <div class="panel-heading">
-    <h2>Schedule Lessons from Timetable</h2>
-    <p class="muted">Automatically populate remaining planned syllabus topics into your weekly slots.</p>
+    <h2>1. Auto-Schedule Classes from Timetable</h2>
+    <p class="muted">Automatically map your syllabus lessons onto your weekly timetable slots (skipping holidays).</p>
   </div>
+  {% if timetable_count == 0 or lesson_count == 0 %}
+  <div class="notice" style="margin-bottom: 16px;">
+    <div class="notice-body">
+      <strong>Setup needed before auto-scheduling:</strong>
+      {% if timetable_count == 0 %}
+      Add your weekly slots in <a href="{% url 'register-workspace' register.pk 'timetable' %}">Timetable</a>.
+      {% endif %}
+      {% if lesson_count == 0 %}
+      Add syllabus topics in <a href="{% url 'register-workspace' register.pk 'lessons' %}">Lessons</a>.
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
   <form method="post">
     {% csrf_token %}
     {{ operation.as_p }}
@@ -1007,20 +971,89 @@ document.addEventListener("DOMContentLoaded", function () {
   </div>
   {% endif %}
 </section>
+
+<section class="panel spaced">
+  <div class="panel-heading">
+    <h2>2. Quick Add Internal Test (Test 1 / 2 / 3)</h2>
+    <p class="muted">Schedule an Internal Assessment Test in one click without filling the full session form.</p>
+  </div>
+  {% if timetable_presets %}
+  <div style="margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+    <span class="muted" style="font-size: 12px; font-weight: 700;">Fill from Timetable Period:</span>
+    {% for p in timetable_presets %}
+    <button type="button" class="button secondary small quick-period-btn" data-period="{{ p.period }}" data-start="{{ p.start }}" data-end="{{ p.end }}" style="padding: 4px 10px; font-size: 12px;">
+      P{{ p.period }} ({{ p.start }}–{{ p.end }})
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <form method="post" style="display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap;">
+    {% csrf_token %}
+    {{ operation.as_p }}
+    <div style="min-width: 120px;">
+      <label for="quick_test_number" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Test</label>
+      <select id="quick_test_number" name="test_number" required>
+        <option value="1" {% if 1 in existing_test_numbers %}disabled{% endif %}>Test 1{% if 1 in existing_test_numbers %} (Added){% endif %}</option>
+        <option value="2" {% if 2 in existing_test_numbers %}disabled{% endif %}>Test 2{% if 2 in existing_test_numbers %} (Added){% endif %}</option>
+        <option value="3" {% if 3 in existing_test_numbers %}disabled{% endif %}>Test 3{% if 3 in existing_test_numbers %} (Added){% endif %}</option>
+      </select>
+    </div>
+    <div style="min-width: 150px;">
+      <label for="quick_test_date" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Date</label>
+      <input id="quick_test_date" name="scheduled_date" type="date" value="{{ today|date:'Y-m-d' }}" required>
+    </div>
+    <div style="width: 85px;">
+      <label for="quick_test_period" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Period</label>
+      <input id="quick_test_period" name="period" type="text" value="{% if timetable_presets %}{{ timetable_presets.0.period }}{% else %}1{% endif %}" required>
+    </div>
+    <div style="width: 120px;">
+      <label for="quick_test_start" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Start</label>
+      <input id="quick_test_start" name="start_time" type="time" value="{% if timetable_presets %}{{ timetable_presets.0.start }}{% else %}09:00{% endif %}" required>
+    </div>
+    <div style="width: 120px;">
+      <label for="quick_test_end" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">End</label>
+      <input id="quick_test_end" name="end_time" type="time" value="{% if timetable_presets %}{{ timetable_presets.0.end }}{% else %}10:00{% endif %}" required>
+    </div>
+    <button class="button primary" name="action" value="quick_add_test" type="submit">Add Internal Test</button>
+  </form>
+</section>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  document.querySelectorAll(".quick-period-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      var p = document.getElementById("quick_test_period");
+      var s = document.getElementById("quick_test_start");
+      var e = document.getElementById("quick_test_end");
+      if (p) p.value = btn.dataset.period;
+      if (s) s.value = btn.dataset.start;
+      if (e) e.value = btn.dataset.end;
+      // Also prefill the manual entry form below if present
+      var fp = document.getElementById("id_period");
+      var fs = document.getElementById("id_start_time");
+      var fe = document.getElementById("id_end_time");
+      if (fp) fp.value = btn.dataset.period;
+      if (fs) fs.value = btn.dataset.start;
+      if (fe) fe.value = btn.dataset.end;
+    });
+  });
+});
+</script>
 {% endif %}
 
 {% if tab == 'attendance' %}
 {% include 'registers/attendance_history.html' %}
 
 <section class="panel spaced">
-  <div class="panel-heading">
-    <h2>Record Class Attendance</h2>
-    <p class="muted">Select a teaching period to record or update attendance marks.</p>
+  <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+    <div>
+      <h2>Record Class Attendance</h2>
+      <p class="muted">Pick any class or test session below, or click any date in the matrix above.</p>
+    </div>
   </div>
-  <form method="get" class="session-selector-form" style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap;">
+  <form method="get" id="session-selector-form" class="session-selector-form" style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;">
     <div style="flex: 1; min-width: 240px;">
       <label for="session-picker" style="display: block; font-weight: 700; font-size: 12px; margin-bottom: 6px; color: var(--text-secondary);">Select Class / Test Session:</label>
-      <select id="session-picker" name="session">
+      <select id="session-picker" name="session" onchange="this.form.submit()">
         {% for session in sessions %}
         <option value="{{ session.pk }}" {% if session.pk == selected.pk %}selected{% endif %}>
           {{ session }} · {{ session.status }}
@@ -1028,7 +1061,9 @@ document.addEventListener("DOMContentLoaded", function () {
         {% endfor %}
       </select>
     </div>
-    <button class="button secondary" style="margin-top: 18px;">Open Attendance</button>
+    <button type="button" id="prev-session-btn" class="button secondary" title="Previous session">← Prev</button>
+    <button type="button" id="next-session-btn" class="button secondary" title="Next session">Next →</button>
+    <button class="button secondary" type="submit">Open Attendance</button>
   </form>
 </section>
 
@@ -1037,9 +1072,37 @@ document.addEventListener("DOMContentLoaded", function () {
   <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
     <div>
       <h2>{{ selected }}</h2>
-      <p class="muted">Mark individual absences, then save or complete class. Completing marks all remaining unmarked students as present.</p>
+      <p class="muted">Click <strong>P</strong> or <strong>A</strong> (or use the dropdown) to mark students. <strong>Complete Class</strong> marks all remaining unmarked students as present.</p>
     </div>
     <span class="badge badge-success">{{ selected.status|upper }}</span>
+  </div>
+
+  <!-- Live Counters & Quick Toolbar -->
+  <div class="att-toolbar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 14px; margin-bottom: 14px; background: var(--surface-subtle, #f8fafc); border: 1px solid var(--border-light, #e2e8f0); border-radius: 10px;">
+    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+      <span class="badge" style="background: #dcfce7; color: #166534;">Present: <strong id="att-count-present">0</strong></span>
+      <span class="badge" style="background: #fee2e2; color: #991b1b;">Absent: <strong id="att-count-absent">0</strong></span>
+      <span class="badge" style="background: #f1f5f9; color: #475569;">Unmarked: <strong id="att-count-unmarked">0</strong></span>
+    </div>
+
+    {% if not register.archived_at %}
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+      <button type="button" id="att-mark-all-present" class="button secondary small" style="padding: 5px 10px; font-size: 12px; color: #166534; border-color: #86efac;">✓ Mark All Present</button>
+      <button type="button" id="att-mark-all-absent" class="button secondary small" style="padding: 5px 10px; font-size: 12px; color: #991b1b; border-color: #fca5a5;">✕ Mark All Absent</button>
+      <button type="button" id="att-reset-unmarked" class="button secondary small" style="padding: 5px 10px; font-size: 12px;">↺ Reset Unmarked</button>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Search & Filter Bar -->
+  <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px;">
+    <input type="search" id="att-student-search" placeholder="Search by name or USN (e.g. 042)..." style="flex: 1; min-width: 200px; padding: 8px 12px; border: 1px solid var(--border-subtle, #cbd5e1); border-radius: 8px; font-size: 13px;">
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+      <button type="button" class="button secondary small att-filter-btn active" data-filter="all" style="padding: 5px 10px; font-size: 12px;">All</button>
+      <button type="button" class="button secondary small att-filter-btn" data-filter="absent" style="padding: 5px 10px; font-size: 12px;">Absent Only</button>
+      <button type="button" class="button secondary small att-filter-btn" data-filter="unmarked" style="padding: 5px 10px; font-size: 12px;">Unmarked</button>
+      <button type="button" class="button secondary small att-filter-btn" data-filter="low" style="padding: 5px 10px; font-size: 12px;">Below 75%</button>
+    </div>
   </div>
 
   <form method="post" data-dirty-warning>
@@ -1048,18 +1111,18 @@ document.addEventListener("DOMContentLoaded", function () {
     <input type="hidden" name="session_id" value="{{ selected.pk }}">
 
     <div class="table-scroll">
-      <table>
+      <table id="att-marking-table">
         <thead>
           <tr>
             <th scope="col">Student / USN</th>
-            <th scope="col">Attendance Status</th>
+            <th scope="col">Quick Mark & Status</th>
             <th scope="col">Attended / Eligible</th>
             <th scope="col">Running Percentage</th>
           </tr>
         </thead>
         <tbody>
           {% for student,mark,summary in attendance_rows %}
-          <tr>
+          <tr class="att-student-row {% if mark == 'absent' %}att-row-absent{% elif mark == 'present' %}att-row-present{% endif %}" data-search="{{ student.name|lower }} {{ student.usn|lower }}" data-pct="{{ summary.percentage|default:'100' }}">
             <th scope="row">
               <div class="user-badge">
                 <span class="user-avatar-sm">{{ student.name|first|upper }}</span>
@@ -1070,15 +1133,23 @@ document.addEventListener("DOMContentLoaded", function () {
               </div>
             </th>
             <td>
-              <select name="cell_{{ student.pk }}" aria-label="Attendance for {{ student.usn }}" class="attendance-select {% if mark == 'absent' %}select-absent{% elif mark == 'present' %}select-present{% endif %}">
-                {% if mark == 'not_applicable' %}
-                <option value="not_applicable">Not applicable</option>
-                {% else %}
-                <option value="unmarked" {% if mark == 'unmarked' %}selected{% endif %}>⚪ Unmarked</option>
-                <option value="present" {% if mark == 'present' %}selected{% endif %}>🟢 Present</option>
-                <option value="absent" {% if mark == 'absent' %}selected{% endif %}>🔴 Absent</option>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                {% if mark != 'not_applicable' and not register.archived_at %}
+                <div class="att-pill-group" style="display: inline-flex; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden;">
+                  <button type="button" class="att-toggle-btn {% if mark == 'present' %}is-present{% endif %}" data-value="present" style="padding: 5px 11px; font-size: 12px; font-weight: 700; border: none; cursor: pointer; background: {% if mark == 'present' %}#16a34a{% else %}#fff{% endif %}; color: {% if mark == 'present' %}#fff{% else %}#334155{% endif %};">P</button>
+                  <button type="button" class="att-toggle-btn {% if mark == 'absent' %}is-absent{% endif %}" data-value="absent" style="padding: 5px 11px; font-size: 12px; font-weight: 700; border: none; border-left: 1px solid #cbd5e1; cursor: pointer; background: {% if mark == 'absent' %}#dc2626{% else %}#fff{% endif %}; color: {% if mark == 'absent' %}#fff{% else %}#334155{% endif %};">A</button>
+                </div>
                 {% endif %}
-              </select>
+                <select name="cell_{{ student.pk }}" aria-label="Attendance for {{ student.usn }}" class="attendance-select {% if mark == 'absent' %}select-absent{% elif mark == 'present' %}select-present{% endif %}">
+                  {% if mark == 'not_applicable' %}
+                  <option value="not_applicable">Not applicable</option>
+                  {% else %}
+                  <option value="unmarked" {% if mark == 'unmarked' %}selected{% endif %}>⚪ Unmarked</option>
+                  <option value="present" {% if mark == 'present' %}selected{% endif %}>🟢 Present</option>
+                  <option value="absent" {% if mark == 'absent' %}selected{% endif %}>🔴 Absent</option>
+                  {% endif %}
+                </select>
+              </div>
             </td>
             <td><strong style="font-family: var(--font-mono);">{{ summary.attended }}</strong> / {{ summary.eligible }}</td>
             <td>
@@ -1113,6 +1184,137 @@ document.addEventListener("DOMContentLoaded", function () {
     {% endif %}
   </form>
 </section>
+<style>
+  .att-row-present { background-color: rgba(22, 163, 74, 0.04); }
+  .att-row-absent { background-color: rgba(220, 38, 38, 0.06); }
+  .att-filter-btn.active { background: var(--accent, #2563eb); color: #fff; border-color: var(--accent, #2563eb); }
+</style>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  var picker = document.getElementById("session-picker");
+  var prevBtn = document.getElementById("prev-session-btn");
+  var nextBtn = document.getElementById("next-session-btn");
+  if (picker && prevBtn && nextBtn) {
+    prevBtn.disabled = picker.selectedIndex <= 0;
+    nextBtn.disabled = picker.selectedIndex >= picker.options.length - 1;
+    prevBtn.addEventListener("click", function() {
+      if (picker.selectedIndex > 0) {
+        picker.selectedIndex -= 1;
+        picker.form.submit();
+      }
+    });
+    nextBtn.addEventListener("click", function() {
+      if (picker.selectedIndex < picker.options.length - 1) {
+        picker.selectedIndex += 1;
+        picker.form.submit();
+      }
+    });
+  }
+
+  var rows = Array.prototype.slice.call(document.querySelectorAll(".att-student-row"));
+  function syncRowUI(row) {
+    var sel = row.querySelector(".attendance-select");
+    if (!sel) return;
+    var val = sel.value;
+    row.classList.toggle("att-row-present", val === "present");
+    row.classList.toggle("att-row-absent", val === "absent");
+    sel.classList.toggle("select-present", val === "present");
+    sel.classList.toggle("select-absent", val === "absent");
+
+    row.querySelectorAll(".att-toggle-btn").forEach(function(btn) {
+      var active = btn.dataset.value === val;
+      if (btn.dataset.value === "present") {
+        btn.style.background = active ? "#16a34a" : "#fff";
+        btn.style.color = active ? "#fff" : "#334155";
+      } else if (btn.dataset.value === "absent") {
+        btn.style.background = active ? "#dc2626" : "#fff";
+        btn.style.color = active ? "#fff" : "#334155";
+      }
+    });
+  }
+
+  function updateCounts() {
+    var p = 0, a = 0, u = 0;
+    rows.forEach(function(row) {
+      var sel = row.querySelector(".attendance-select");
+      if (!sel) return;
+      if (sel.value === "present") p += 1;
+      else if (sel.value === "absent") a += 1;
+      else if (sel.value === "unmarked") u += 1;
+    });
+    var ep = document.getElementById("att-count-present");
+    var ea = document.getElementById("att-count-absent");
+    var eu = document.getElementById("att-count-unmarked");
+    if (ep) ep.textContent = p;
+    if (ea) ea.textContent = a;
+    if (eu) eu.textContent = u;
+  }
+
+  rows.forEach(function(row) {
+    var sel = row.querySelector(".attendance-select");
+    if (!sel) return;
+    sel.addEventListener("change", function() {
+      syncRowUI(row);
+      updateCounts();
+    });
+    row.querySelectorAll(".att-toggle-btn").forEach(function(btn) {
+      btn.addEventListener("click", function() {
+        var target = btn.dataset.value;
+        sel.value = (sel.value === target) ? "unmarked" : target;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    });
+  });
+
+  function setAll(val) {
+    rows.forEach(function(row) {
+      if (row.style.display === "none") return;
+      var sel = row.querySelector(".attendance-select");
+      if (sel && sel.value !== "not_applicable") {
+        sel.value = val;
+        syncRowUI(row);
+      }
+    });
+    updateCounts();
+  }
+
+  var btnAllP = document.getElementById("att-mark-all-present");
+  var btnAllA = document.getElementById("att-mark-all-absent");
+  var btnReset = document.getElementById("att-reset-unmarked");
+  if (btnAllP) btnAllP.addEventListener("click", function() { setAll("present"); });
+  if (btnAllA) btnAllA.addEventListener("click", function() { setAll("absent"); });
+  if (btnReset) btnReset.addEventListener("click", function() { setAll("unmarked"); });
+
+  var searchInput = document.getElementById("att-student-search");
+  var currentFilter = "all";
+  function applyFilters() {
+    var q = (searchInput ? searchInput.value : "").trim().toLowerCase();
+    rows.forEach(function(row) {
+      var matchesSearch = !q || (row.dataset.search || "").indexOf(q) !== -1;
+      var sel = row.querySelector(".attendance-select");
+      var val = sel ? sel.value : "";
+      var pct = parseFloat(row.dataset.pct || "100");
+      var matchesFilter = true;
+      if (currentFilter === "absent") matchesFilter = (val === "absent");
+      else if (currentFilter === "unmarked") matchesFilter = (val === "unmarked");
+      else if (currentFilter === "low") matchesFilter = (!isNaN(pct) && pct < 75);
+      row.style.display = (matchesSearch && matchesFilter) ? "" : "none";
+    });
+  }
+
+  if (searchInput) searchInput.addEventListener("input", applyFilters);
+  document.querySelectorAll(".att-filter-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      document.querySelectorAll(".att-filter-btn").forEach(function(b) { b.classList.remove("active"); });
+      btn.classList.add("active");
+      currentFilter = btn.dataset.filter;
+      applyFilters();
+    });
+  });
+
+  updateCounts();
+});
+</script>
 {% else %}
 <div class="notice">
   <div class="notice-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg></div>
