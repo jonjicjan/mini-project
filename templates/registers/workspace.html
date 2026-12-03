@@ -1046,13 +1046,56 @@ document.addEventListener("DOMContentLoaded", function() {
 <section class="panel spaced">
   <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
     <div>
-      <h2>Record Class Attendance</h2>
-      <p class="muted">Pick any class or test session below, or click any date in the matrix above.</p>
+      <h2>Mark Attendance for Any Day</h2>
+      <p class="muted">Pick any date and period to open or create a class session immediately, or switch between existing sessions.</p>
     </div>
   </div>
+
+  <!-- Quick Any-Day Launcher -->
+  {% if not register.archived_at %}
+  <div style="padding: 14px; margin-bottom: 16px; background: var(--surface-subtle, #f8fafc); border: 1px solid var(--border-light, #e2e8f0); border-radius: 10px;">
+    {% if attendance_tt_slots %}
+    <div id="att-tt-presets" style="margin-bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+      <span class="muted" style="font-size: 12px; font-weight: 700;">Timetable Periods:</span>
+      {% for slot in attendance_tt_slots %}
+      <button type="button" class="button secondary small att-day-preset-btn" data-weekday="{{ slot.weekday }}" data-period="{{ slot.period }}" data-start="{{ slot.start }}" data-end="{{ slot.end }}" style="padding: 4px 9px; font-size: 12px;">
+        {{ slot.day_name|slice:":3" }} P{{ slot.period }} ({{ slot.start }}–{{ slot.end }})
+      </button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <form method="post" style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;">
+      {% csrf_token %}
+      {{ operation.as_p }}
+      <div style="min-width: 155px;">
+        <label for="any_day_date" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Date (Any Day in Term)</label>
+        <input id="any_day_date" name="scheduled_date" type="date" min="{{ register.term_start|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" value="{% if selected %}{{ selected.date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required>
+      </div>
+      <div style="width: 80px;">
+        <label for="any_day_period" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Period</label>
+        <input id="any_day_period" name="period" type="text" value="{% if selected %}{{ selected.period }}{% elif attendance_tt_slots %}{{ attendance_tt_slots.0.period }}{% else %}1{% endif %}" required>
+      </div>
+      <div style="width: 115px;">
+        <label for="any_day_start" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Start</label>
+        <input id="any_day_start" name="start_time" type="time" value="{% if selected %}{{ selected.start_time|time:'H:i' }}{% elif attendance_tt_slots %}{{ attendance_tt_slots.0.start }}{% else %}09:00{% endif %}" required>
+      </div>
+      <div style="width: 115px;">
+        <label for="any_day_end" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">End</label>
+        <input id="any_day_end" name="end_time" type="time" value="{% if selected %}{{ selected.end_time|time:'H:i' }}{% elif attendance_tt_slots %}{{ attendance_tt_slots.0.end }}{% else %}10:00{% endif %}" required>
+      </div>
+      <div style="flex: 1; min-width: 150px;">
+        <label for="any_day_reason" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Note / Holiday Exception (optional)</label>
+        <input id="any_day_reason" name="exception_reason" type="text" placeholder="Optional note or holiday reason">
+      </div>
+      <button class="button primary" name="action" value="open_or_create_session" type="submit">Open / Mark Day</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if sessions %}
   <form method="get" id="session-selector-form" class="session-selector-form" style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;">
     <div style="flex: 1; min-width: 240px;">
-      <label for="session-picker" style="display: block; font-weight: 700; font-size: 12px; margin-bottom: 6px; color: var(--text-secondary);">Select Class / Test Session:</label>
+      <label for="session-picker" style="display: block; font-weight: 700; font-size: 12px; margin-bottom: 6px; color: var(--text-secondary);">Or Jump to Saved Class / Test Session:</label>
       <select id="session-picker" name="session" onchange="this.form.submit()">
         {% for session in sessions %}
         <option value="{{ session.pk }}" {% if session.pk == selected.pk %}selected{% endif %}>
@@ -1065,7 +1108,41 @@ document.addEventListener("DOMContentLoaded", function() {
     <button type="button" id="next-session-btn" class="button secondary" title="Next session">Next →</button>
     <button class="button secondary" type="submit">Open Attendance</button>
   </form>
+  {% endif %}
 </section>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  var dateInput = document.getElementById("any_day_date");
+  var presetBtns = document.querySelectorAll(".att-day-preset-btn");
+  function highlightDayPresets() {
+    if (!dateInput || !dateInput.value) return;
+    var parts = dateInput.value.split("-");
+    var d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+    // JS getDay(): 0=Sun,1=Mon..6=Sat -> Python weekday(): 0=Mon..6=Sun
+    var pyWeekday = (d.getDay() + 6) % 7;
+    presetBtns.forEach(function(btn) {
+      var isMatch = parseInt(btn.dataset.weekday, 10) === pyWeekday;
+      btn.style.borderColor = isMatch ? "var(--accent, #2563eb)" : "";
+      btn.style.background = isMatch ? "rgba(37, 99, 235, 0.1)" : "";
+      btn.style.fontWeight = isMatch ? "700" : "";
+    });
+  }
+  if (dateInput) {
+    dateInput.addEventListener("change", highlightDayPresets);
+    highlightDayPresets();
+  }
+  presetBtns.forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      var p = document.getElementById("any_day_period");
+      var s = document.getElementById("any_day_start");
+      var e = document.getElementById("any_day_end");
+      if (p) p.value = btn.dataset.period;
+      if (s) s.value = btn.dataset.start;
+      if (e) e.value = btn.dataset.end;
+    });
+  });
+});
+</script>
 
 {% if selected %}
 <section class="panel spaced">

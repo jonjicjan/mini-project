@@ -262,6 +262,45 @@ def workspace(request, register_id, tab):
                 )
                 messages.success(request, "Conflict resolved; recorded attendance was retained.")
                 return redirect("register-workspace", register_id=register.pk, tab="holidays")
+            elif action == "open_or_create_session" and tab == "attendance" and operation.is_valid():
+                from datetime import time as dt_time
+
+                target_date = parse_date(request.POST.get("scheduled_date"))
+                period_val = (request.POST.get("period") or "1").strip()
+                st_val = dt_time.fromisoformat(request.POST.get("start_time", "09:00"))
+                et_val = dt_time.fromisoformat(request.POST.get("end_time", "10:00"))
+                exc_reason = (request.POST.get("exception_reason") or "").strip()
+
+                existing_session = next(
+                    (
+                        s
+                        for s in register.sessions.exclude(status="cancelled")
+                        if s.date == target_date
+                        and (s.period == period_val or (s.start_time == st_val and s.end_time == et_val))
+                    ),
+                    None,
+                )
+                if existing_session:
+                    messages.info(request, f"Opened existing session for {target_date} (Period {existing_session.period}).")
+                    return redirect(request.path + "?session=" + str(existing_session.pk))
+
+                result = save_session(
+                    request.user,
+                    register.pk,
+                    values={
+                        "kind": "extra",
+                        "scheduled_date": target_date,
+                        "period": period_val,
+                        "start_time": st_val,
+                        "end_time": et_val,
+                        "status": "planned",
+                        "exception_reason": exc_reason,
+                    },
+                    **operation.operation(),
+                )
+                new_id = result["data"]["session_id"]
+                messages.success(request, f"Session ready for {target_date} (Period {period_val}). Mark attendance below.")
+                return redirect(request.path + "?session=" + str(new_id))
             elif tab == "attendance" and operation.is_valid():
                 cells = [
                     {"enrollment_id": key[5:], "status": value}
@@ -485,6 +524,18 @@ def workspace(request, register_id, tab):
             for student in register.students.all()
         ]
         context["sessions"] = sessions
+        tt_slots = []
+        for te in register.timetable_entries.order_by("weekday", "start_time", "period"):
+            tt_slots.append(
+                {
+                    "weekday": te.weekday,
+                    "day_name": te.get_weekday_display(),
+                    "period": te.period,
+                    "start": te.start_time.strftime("%H:%M"),
+                    "end": te.end_time.strftime("%H:%M"),
+                }
+            )
+        context["attendance_tt_slots"] = tt_slots
         selected_id = request.GET.get("session") or request.POST.get("session_id")
         selected = (
             next((s for s in sessions if str(s.pk) == selected_id), None)
