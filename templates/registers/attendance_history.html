@@ -3,7 +3,7 @@
   <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
     <div>
       <h2>Attendance Register Sheet</h2>
-      <p class="muted">Works just like a real register book: <strong>click any cell</strong> in a conducted class to toggle Present (running count) ↔ Red <strong>A</strong> (Absent), or click a date header to open that class below.</p>
+      <p class="muted">Works just like a real register book: <strong>click any cell</strong> to cycle <strong>Present → Red A (Absent) → Unmarked (blank)</strong>. You can leave cells unmarked and update them later anytime.</p>
     </div>
     <span class="badge">{{ grid_sessions|length }} Classes</span>
   </div>
@@ -38,10 +38,10 @@
           <th scope="row" class="sticky-col col-name">{{ student.name }}</th>
           {% for sess,value in cell_pairs %}
           <td
-            class="reg-cell {% if value == 'A' %}absence-cell{% elif value == '—' %}na-cell{% elif value %}present-cell{% endif %} {% if sess.status == 'conducted' and value != '—' and not register.archived_at %}editable-reg-cell{% endif %}"
+            class="reg-cell {% if value == 'A' %}absence-cell{% elif value == '—' %}na-cell{% elif value %}present-cell{% endif %} {% if sess.date <= today and value != '—' and not register.archived_at %}editable-reg-cell{% endif %}"
             data-session-id="{{ sess.pk }}"
             data-student-id="{{ student.pk }}"
-            title="{% if sess.status == 'conducted' and value != '—' %}Click to toggle Present / Absent{% else %}{{ sess.date|date:'d M' }} P{{ sess.period }}{% endif %}"
+            title="{% if sess.date <= today and value != '—' %}Click to cycle: Present → Absent → Unmarked{% else %}{{ sess.date|date:'d M' }} P{{ sess.period }}{% endif %}"
           >{{ value }}</td>
           {% endfor %}
           <td class="col-total reg-row-total"><strong>{{ summary.attended }}</strong>/{{ summary.eligible }}</td>

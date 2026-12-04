@@ -17,6 +17,7 @@ from django.views.decorators.http import require_http_methods
 
 from assessments.calculations import KEYS, calculate_score
 from assessments.services import save_marks, save_rule
+from attendance.models import AttendanceEntry
 from attendance.services import attendance_summaries, eligible, save_attendance
 from core.dates import parse_date
 from core.errors import DomainError
@@ -519,17 +520,28 @@ def workspace(request, register_id, tab):
         )
         summaries = attendance_summaries(register.pk, through=timezone.localdate())
         context["grid_sessions"] = sessions
-        context["grid_rows"] = [
-            (
-                student,
-                [
-                    (s, summaries[str(student.pk)]["sequence"].get(str(s.pk), ""))
-                    for s in sessions
-                ],
-                summaries[str(student.pk)],
+        planned_entries = {
+            (e.enrollment_id, e.session_id): e.status
+            for e in AttendanceEntry.objects.filter(
+                session__register=register, session__status="planned"
             )
-            for student in register.students.all()
-        ]
+        } if sessions else {}
+        grid_rows = []
+        for student in register.students.all():
+            row_cells = []
+            st_summary = summaries[str(student.pk)]
+            for s in sessions:
+                if s.status == "conducted":
+                    val = st_summary["sequence"].get(str(s.pk), "")
+                else:
+                    if not eligible(student, s.date):
+                        val = "—"
+                    else:
+                        st_status = planned_entries.get((student.pk, s.pk), "unmarked")
+                        val = "P" if st_status == "present" else ("A" if st_status == "absent" else "")
+                row_cells.append((s, val))
+            grid_rows.append((student, row_cells, st_summary))
+        context["grid_rows"] = grid_rows
         context["sessions"] = sessions
         tt_slots = []
         for te in register.timetable_entries.order_by("weekday", "start_time", "period"):
@@ -899,7 +911,9 @@ def toggle_attendance_cell(request, register_id):
     existing = AttendanceEntry.objects.filter(enrollment=student, session=session).first()
     current_status = existing.status if existing else "unmarked"
     if requested_status == "toggle":
-        new_status = "absent" if current_status == "present" else "present"
+        # 3-state cycle: unmarked -> present -> absent -> unmarked
+        cycle = {"unmarked": "present", "present": "absent", "absent": "unmarked"}
+        new_status = cycle.get(current_status, "present")
     else:
         new_status = requested_status
 
@@ -915,11 +929,14 @@ def toggle_attendance_cell(request, register_id):
         )
         summaries = attendance_summaries(register.pk, through=timezone.localdate())
         st_summary = summaries.get(str(student.pk), {})
+        seq = dict(st_summary.get("sequence", {}))
+        if session.status != "conducted":
+            seq[str(session.pk)] = "P" if new_status == "present" else ("A" if new_status == "absent" else "")
         return JsonResponse(
             {
                 "status": "ok",
                 "new_status": new_status,
-                "sequence": st_summary.get("sequence", {}),
+                "sequence": seq,
                 "attended": st_summary.get("attended", 0),
                 "eligible": st_summary.get("eligible", 0),
                 "percentage": float(st_summary["percentage"]) if st_summary.get("percentage") is not None else None,

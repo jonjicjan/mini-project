@@ -752,7 +752,7 @@ def test_any_day_attendance_launcher_and_direct_matrix_toggle(client, faculty, r
     assert payload["attended"] == 0
     assert payload["percentage"] == 0.0
 
-    # Toggle again (Absent -> Present)
+    # Toggle again (Absent -> Unmarked)
     resp_toggle2 = client.post(
         toggle_url,
         data=json.dumps(
@@ -762,10 +762,24 @@ def test_any_day_attendance_launcher_and_direct_matrix_toggle(client, faculty, r
     )
     assert resp_toggle2.status_code == 200
     payload2 = resp_toggle2.json()
-    assert payload2["new_status"] == "present"
-    assert payload2["sequence"][str(session.pk)] == "1"
-    assert payload2["attended"] == 1
-    assert payload2["percentage"] == 100.0
+    assert payload2["new_status"] == "unmarked"
+    assert payload2["sequence"][str(session.pk)] == ""
+    assert payload2["attended"] == 0
+
+    # Toggle third time (Unmarked -> Present)
+    resp_toggle3 = client.post(
+        toggle_url,
+        data=json.dumps(
+            {"session_id": str(session.pk), "enrollment_id": str(student.pk), "status": "toggle"}
+        ),
+        content_type="application/json",
+    )
+    assert resp_toggle3.status_code == 200
+    payload3 = resp_toggle3.json()
+    assert payload3["new_status"] == "present"
+    assert payload3["sequence"][str(session.pk)] == "1"
+    assert payload3["attended"] == 1
+    assert payload3["percentage"] == 100.0
 
 
 
