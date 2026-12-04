@@ -147,10 +147,6 @@ document.addEventListener("DOMContentLoaded", function() {
 
   async function saveMatrixChanges() {
     var items = Object.values(pendingChanges);
-    if (items.length === 0) {
-      alert("No changes to save in the Register Sheet.");
-      return;
-    }
 
     [saveBtnTop, saveBtnBottom].forEach(function(b) {
       if (b) { b.disabled = true; b.textContent = "Saving..."; }

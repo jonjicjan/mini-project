@@ -968,8 +968,8 @@ def save_attendance_matrix(request, register_id):
     except Exception:
         return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
 
-    if not changes or not isinstance(changes, list):
-        return JsonResponse({"status": "ok", "saved": 0, "revision": register.revision})
+    if not isinstance(changes, list):
+        changes = []
 
     by_session = {}
     for item in changes:
@@ -993,9 +993,33 @@ def save_attendance_matrix(request, register_id):
                 request_id=uuid.uuid4(),
             )
             saved_count += len(cells)
+
+        # Promote any planned session with recorded marks (or edited in this batch) to conducted
+        # so the Register Sheet displays sequential running counts (1, 2, 3, 4...) instead of P.
+        # Unmarked cells remain unmarked.
+        today = timezone.localdate()
+        planned_to_conduct = (
+            register.sessions.filter(status="planned", scheduled_date__lte=today)
+            .filter(attendance__status__in=["present", "absent"])
+            .distinct()
+        )
+        promoted_count = 0
+        for sess in planned_to_conduct:
+            if sess.date <= today:
+                sess.status = "conducted"
+                sess.actual_date = sess.actual_date or sess.scheduled_date
+                sess.fixed = True
+                sess.revision += 1
+                sess.save(update_fields=["status", "actual_date", "fixed", "revision"])
+                promoted_count += 1
+
         register.refresh_from_db()
-        messages.success(request, f"Saved {saved_count} attendance change(s) from the Register Sheet.")
-        return JsonResponse({"status": "ok", "saved": saved_count, "revision": register.revision})
+        if saved_count or promoted_count:
+            messages.success(
+                request,
+                f"Saved {saved_count} attendance change(s) and updated running counts.",
+            )
+        return JsonResponse({"status": "ok", "saved": saved_count, "promoted": promoted_count, "revision": register.revision})
     except DomainError as error:
         return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
     except Exception as e:
