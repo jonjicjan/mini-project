@@ -23,6 +23,11 @@ urlpatterns = [
         workviews.toggle_attendance_cell,
         name="attendance-toggle-cell",
     ),
+    path(
+        "registers/<uuid:register_id>/attendance/save-matrix/",
+        workviews.save_attendance_matrix,
+        name="attendance-save-matrix",
+    ),
     path("exports/<uuid:export_id>/download/", workviews.download_export, name="export-download"),
     path("exports/<uuid:export_id>/preview/", workviews.export_preview, name="export-preview"),
     path("", views.register_list, name="register-list"),

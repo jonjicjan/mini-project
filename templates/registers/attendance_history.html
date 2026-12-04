@@ -3,13 +3,21 @@
   <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
     <div>
       <h2>Attendance Register Sheet</h2>
-      <p class="muted">Works just like a real register book: <strong>click any cell</strong> to cycle <strong>Present → Red A (Absent) → Unmarked (blank)</strong>. You can leave cells unmarked and update them later anytime.</p>
+      <p class="muted">Works just like a real register book: <strong>click any cell</strong> to cycle <strong>Present → Red A (Absent) → Unmarked (blank)</strong>, then click <strong>Save Attendance</strong>.</p>
     </div>
-    <span class="badge">{{ grid_sessions|length }} Classes</span>
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+      <span class="badge">{{ grid_sessions|length }} Classes</span>
+      {% if not register.archived_at %}
+      <span id="matrix-unsaved-badge" class="badge" style="display: none; background: #fef3c7; color: #92400e;">0 unsaved</span>
+      <button type="button" id="matrix-save-btn" class="button primary" style="padding: 8px 16px;">
+        Save Attendance
+      </button>
+      {% endif %}
+    </div>
   </div>
 
   <div class="table-scroll real-register-scroll">
-    <table class="real-register-table" id="real-register-matrix" data-toggle-url="{% url 'attendance-toggle-cell' register.pk %}">
+    <table class="real-register-table" id="real-register-matrix" data-save-url="{% url 'attendance-save-matrix' register.pk %}">
       <thead>
         <tr>
           <th scope="col" class="sticky-col col-sl">Sl.</th>
@@ -41,6 +49,7 @@
             class="reg-cell {% if value == 'A' %}absence-cell{% elif value == '—' %}na-cell{% elif value %}present-cell{% endif %} {% if sess.date <= today and value != '—' and not register.archived_at %}editable-reg-cell{% endif %}"
             data-session-id="{{ sess.pk }}"
             data-student-id="{{ student.pk }}"
+            data-status="{% if value == 'A' %}absent{% elif value == '—' %}not_applicable{% elif value %}present{% else %}unmarked{% endif %}"
             title="{% if sess.date <= today and value != '—' %}Click to cycle: Present → Absent → Unmarked{% else %}{{ sess.date|date:'d M' }} P{{ sess.period }}{% endif %}"
           >{{ value }}</td>
           {% endfor %}
@@ -55,6 +64,15 @@
       </tbody>
     </table>
   </div>
+
+  {% if not register.archived_at %}
+  <div style="display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 12px;">
+    <span id="matrix-save-hint" class="muted" style="font-size: 12px;">Click cells above to mark Present (P), Red A (Absent), or Unmarked (blank), then click Save Attendance.</span>
+    <button type="button" id="matrix-save-btn-bottom" class="button primary">
+      Save Attendance
+    </button>
+  </div>
+  {% endif %}
 </section>
 
 <style>
@@ -72,6 +90,7 @@
   .real-register-table .absence-cell { color: #dc2626; font-weight: 800; background: #fef2f2; }
   .real-register-table .present-cell { color: #0f172a; }
   .real-register-table .na-cell { color: #94a3b8; background: #f8fafc; }
+  .real-register-table .reg-cell-dirty { outline: 2px dashed #f59e0b; outline-offset: -2px; }
   .real-register-table .col-total, .real-register-table .col-pct { text-align: center; white-space: nowrap; background: #f8fafc; }
 </style>
 
@@ -79,82 +98,96 @@
 document.addEventListener("DOMContentLoaded", function() {
   var matrix = document.getElementById("real-register-matrix");
   if (!matrix) return;
-  var toggleUrl = matrix.dataset.toggleUrl;
+  var saveUrl = matrix.dataset.saveUrl;
+  var pendingChanges = {};
+  var unsavedBadge = document.getElementById("matrix-unsaved-badge");
+  var saveBtnTop = document.getElementById("matrix-save-btn");
+  var saveBtnBottom = document.getElementById("matrix-save-btn-bottom");
 
   function getCookie(name) {
     var v = document.cookie.match("(^|;) ?" + name + "=([^;]*)(;|$)");
     return v ? v[2] : "";
   }
 
-  matrix.addEventListener("click", async function(e) {
-    var cell = e.target.closest(".editable-reg-cell");
-    if (!cell || cell.dataset.busy === "1") return;
-    cell.dataset.busy = "1";
-    cell.style.opacity = "0.5";
+  function refreshUnsavedUI() {
+    var count = Object.keys(pendingChanges).length;
+    if (unsavedBadge) {
+      unsavedBadge.style.display = count > 0 ? "inline-flex" : "none";
+      unsavedBadge.textContent = count + " unsaved";
+    }
+  }
 
-    var row = cell.closest("tr");
+  matrix.addEventListener("click", function(e) {
+    var cell = e.target.closest(".editable-reg-cell");
+    if (!cell) return;
+
+    var cur = cell.dataset.status || "unmarked";
+    var next = cur === "unmarked" ? "present" : (cur === "present" ? "absent" : "unmarked");
+    cell.dataset.status = next;
+    cell.classList.remove("absence-cell", "present-cell", "na-cell");
+    if (next === "present") {
+      cell.textContent = "P";
+      cell.classList.add("present-cell");
+    } else if (next === "absent") {
+      cell.textContent = "A";
+      cell.classList.add("absence-cell");
+    } else {
+      cell.textContent = "";
+    }
+    cell.classList.add("reg-cell-dirty");
+
+    var key = cell.dataset.sessionId + "|" + cell.dataset.studentId;
+    pendingChanges[key] = {
+      session_id: cell.dataset.sessionId,
+      enrollment_id: cell.dataset.studentId,
+      status: next
+    };
+    refreshUnsavedUI();
+  });
+
+  async function saveMatrixChanges() {
+    var items = Object.values(pendingChanges);
+    if (items.length === 0) {
+      alert("No changes to save in the Register Sheet.");
+      return;
+    }
+
+    [saveBtnTop, saveBtnBottom].forEach(function(b) {
+      if (b) { b.disabled = true; b.textContent = "Saving..."; }
+    });
+
     var csrfInput = document.querySelector("input[name='csrfmiddlewaretoken']");
     var csrfToken = csrfInput ? csrfInput.value : getCookie("csrftoken");
 
     try {
-      var resp = await fetch(toggleUrl, {
+      var resp = await fetch(saveUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-CSRFToken": csrfToken
         },
-        body: JSON.stringify({
-          session_id: cell.dataset.sessionId,
-          enrollment_id: cell.dataset.studentId,
-          status: "toggle"
-        })
+        body: JSON.stringify({ changes: items })
       });
       var data = await resp.json();
       if (!resp.ok || data.status !== "ok") {
         if (data.login_url) { window.location.href = data.login_url; return; }
-        alert(data.message || "Could not update attendance cell.");
+        alert(data.message || "Could not save attendance.");
+        [saveBtnTop, saveBtnBottom].forEach(function(b) {
+          if (b) { b.disabled = false; b.textContent = "Save Attendance"; }
+        });
         return;
       }
-
-      // Update entire row's running count sequence (1, 2, A, 3...)
-      row.querySelectorAll(".reg-cell").forEach(function(c) {
-        var sid = c.dataset.sessionId;
-        var val = (data.sequence && data.sequence[sid]) || "";
-        c.textContent = val;
-        c.classList.remove("absence-cell", "present-cell", "na-cell");
-        if (val === "A") c.classList.add("absence-cell");
-        else if (val === "—") c.classList.add("na-cell");
-        else if (val) c.classList.add("present-cell");
-      });
-
-      var totalEl = row.querySelector(".reg-row-total");
-      if (totalEl) totalEl.innerHTML = "<strong>" + data.attended + "</strong>/" + data.eligible;
-
-      var pctEl = row.querySelector(".reg-row-pct .percentage-pill");
-      if (pctEl) {
-        if (data.percentage === null || data.percentage === undefined) {
-          pctEl.textContent = "—";
-          pctEl.classList.remove("percentage-low", "percentage-high");
-        } else {
-          pctEl.textContent = data.percentage.toFixed(1) + "%";
-          pctEl.classList.toggle("percentage-low", data.percentage < 75);
-          pctEl.classList.toggle("percentage-high", data.percentage >= 85);
-        }
-      }
-
-      // Keep any open session form's expected_revision in sync so Complete Class works without reload
-      if (data.revision !== undefined) {
-        document.querySelectorAll("input[name='expected_revision']").forEach(function(inp) {
-          inp.value = data.revision;
-        });
-      }
+      window.location.reload();
     } catch (err) {
-      alert("Network error updating attendance: " + err.message);
-    } finally {
-      cell.dataset.busy = "0";
-      cell.style.opacity = "1";
+      alert("Network error saving attendance: " + err.message);
+      [saveBtnTop, saveBtnBottom].forEach(function(b) {
+        if (b) { b.disabled = false; b.textContent = "Save Attendance"; }
+      });
     }
-  });
+  }
+
+  if (saveBtnTop) saveBtnTop.addEventListener("click", saveMatrixChanges);
+  if (saveBtnBottom) saveBtnBottom.addEventListener("click", saveMatrixChanges);
 });
 </script>
 {% endif %}

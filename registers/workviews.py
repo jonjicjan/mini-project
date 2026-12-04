@@ -948,3 +948,56 @@ def toggle_attendance_cell(request, register_id):
     except Exception as e:
         return JsonResponse({"status": "error", "message": str(e)}, status=400)
 
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
+def save_attendance_matrix(request, register_id):
+    """Save batch attendance edits made directly in the Attendance Register Sheet."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    if register.archived_at:
+        return JsonResponse({"status": "error", "message": "Restore this register before editing attendance."}, status=400)
+
+    try:
+        body = json.loads(request.body)
+        changes = body.get("changes", [])
+    except Exception:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    if not changes or not isinstance(changes, list):
+        return JsonResponse({"status": "ok", "saved": 0, "revision": register.revision})
+
+    by_session = {}
+    for item in changes:
+        sid = str(item.get("session_id") or "")
+        eid = str(item.get("enrollment_id") or "")
+        st = item.get("status")
+        if sid and eid and st in ("present", "absent", "unmarked"):
+            by_session.setdefault(sid, []).append({"enrollment_id": eid, "status": st})
+
+    saved_count = 0
+    try:
+        for sid, cells in by_session.items():
+            register.refresh_from_db()
+            save_attendance(
+                request.user,
+                register.pk,
+                session_id=sid,
+                cells=cells,
+                complete=False,
+                expected_revision=register.revision,
+                request_id=uuid.uuid4(),
+            )
+            saved_count += len(cells)
+        register.refresh_from_db()
+        messages.success(request, f"Saved {saved_count} attendance change(s) from the Register Sheet.")
+        return JsonResponse({"status": "ok", "saved": saved_count, "revision": register.revision})
+    except DomainError as error:
+        return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
