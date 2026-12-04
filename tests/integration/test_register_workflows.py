@@ -283,7 +283,7 @@ def test_test_replacement_and_saved_marks(faculty, register):
     values = {key: "22.5" if key.startswith("A") else "20" for key in rule["assessments"]}
     save_marks(faculty, register.pk, rows=[{"usn": "001", **values}], **operation(register))
     marks = {m.assessment_key: {"value": m.value, "status": m.status} for m in student.marks.all()}
-    assert calculate_score(rule, marks)["rounded"] == Decimal("42")
+    assert calculate_score(rule, marks)["rounded"] == Decimal("43")
     save_marks(
         faculty,
         register.pk,

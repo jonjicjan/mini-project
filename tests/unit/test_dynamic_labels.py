@@ -7,16 +7,16 @@ from exports.snapshot import build_export_snapshot
 
 @pytest.mark.django_db
 def test_dynamic_assessment_labels_default_rule(faculty, register):
-    # Default rule: assignments 40% (mean_normalised), tests 60% (mean_normalised), final_max 50
+    # Default rule: assignments 50% (mean_normalised), tests 50% (mean_normalised), final_max 50
     snapshot = build_export_snapshot(faculty, register.pk, through=register.term_end, draft=True)
     assessments = snapshot["assessments"]
-    assert assessments["maxima"]["assignment"] == "20"
-    assert assessments["maxima"]["test"] == "30"
+    assert assessments["maxima"]["assignment"] == "25"
+    assert assessments["maxima"]["test"] == "25"
     assert assessments["maxima"]["overall"] == "50"
     assert assessments["labels"][3] == "Assign.\ncontrib."
     assert assessments["labels"][11] == "Test\ncontrib."
-    assert assessments["preview_labels"][3] == ["Assign. contrib.", "/20"]
-    assert assessments["preview_labels"][11] == ["Test contrib.", "/30"]
+    assert assessments["preview_labels"][3] == ["Assign. contrib.", "/25"]
+    assert assessments["preview_labels"][11] == ["Test contrib.", "/25"]
 
 
 @pytest.mark.django_db
@@ -40,8 +40,8 @@ def test_dynamic_assessment_labels_best_n(faculty, register):
     assessments = snapshot["assessments"]
     assert assessments["labels"][3] == "Assign.\nBest-2"
     assert assessments["labels"][11] == "Test\nBest-2"
-    assert assessments["preview_labels"][3] == ["Assign. Best-2", "/20"]
-    assert assessments["preview_labels"][11] == ["Test Best-2", "/30"]
+    assert assessments["preview_labels"][3] == ["Assign. Best-2", "/25"]
+    assert assessments["preview_labels"][11] == ["Test Best-2", "/25"]
 
 
 @pytest.mark.django_db
@@ -64,5 +64,5 @@ def test_dynamic_assessment_labels_sum_ratio(faculty, register):
     assessments = snapshot["assessments"]
     assert assessments["labels"][3] == "Assign.\nScore"
     assert assessments["labels"][11] == "Test\nScore"
-    assert assessments["preview_labels"][3] == ["Assign. Score", "/20"]
-    assert assessments["preview_labels"][11] == ["Test Score", "/30"]
+    assert assessments["preview_labels"][3] == ["Assign. Score", "/25"]
+    assert assessments["preview_labels"][11] == ["Test Score", "/25"]

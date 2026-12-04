@@ -123,7 +123,7 @@ class PasteForm(MutationForm):
 class RulesForm(MutationForm):
     final_maximum = forms.DecimalField(min_value=1, max_value=1000000, initial=50)
     assignment_weight = forms.DecimalField(
-        min_value=0, max_value=100, initial=40, label="Assignments (A1, A2) contribution (%)"
+        min_value=0, max_value=100, initial=50, label="Assignments (A1–A3) contribution (%)"
     )
     activity_weight = forms.DecimalField(
         min_value=0,
@@ -133,7 +133,7 @@ class RulesForm(MutationForm):
         label="Activity (A3) contribution (%) — set 0 to include A3 in Assignments",
     )
     test_weight = forms.DecimalField(
-        min_value=0, max_value=100, initial=60, label="Tests (T1–T3) contribution (%)"
+        min_value=0, max_value=100, initial=50, label="Tests (T1–T3) contribution (%)"
     )
     assignment_method = forms.ChoiceField(
         choices=[
