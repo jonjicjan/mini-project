@@ -123,10 +123,17 @@ class PasteForm(MutationForm):
 class RulesForm(MutationForm):
     final_maximum = forms.DecimalField(min_value=1, max_value=1000000, initial=50)
     assignment_weight = forms.DecimalField(
-        min_value=0, max_value=100, initial=40, label="Assignments contribution (%)"
+        min_value=0, max_value=100, initial=40, label="Assignments (A1, A2) contribution (%)"
+    )
+    activity_weight = forms.DecimalField(
+        min_value=0,
+        max_value=100,
+        initial=0,
+        required=False,
+        label="Activity (A3) contribution (%) — set 0 to include A3 in Assignments",
     )
     test_weight = forms.DecimalField(
-        min_value=0, max_value=100, initial=60, label="Tests contribution (%)"
+        min_value=0, max_value=100, initial=60, label="Tests (T1–T3) contribution (%)"
     )
     assignment_method = forms.ChoiceField(
         choices=[
@@ -152,7 +159,11 @@ class RulesForm(MutationForm):
         definition = definition or default_rule()
         initial = kwargs.setdefault("initial", {})
         initial.update(final_maximum=definition["final_maximum"], rounding=definition["rounding"])
-        for prefix, component in zip(["assignment", "test"], definition["components"], strict=True):
+        comps = {c["id"]: c for c in definition["components"]}
+        assign_comp = comps.get("assignments", definition["components"][0])
+        test_comp = comps.get("tests", definition["components"][-1])
+        act_comp = comps.get("activity")
+        for prefix, component in [("assignment", assign_comp), ("test", test_comp)]:
             initial.update(
                 {
                     f"{prefix}_weight": component["weight_percent"],
@@ -160,6 +171,7 @@ class RulesForm(MutationForm):
                     f"{prefix}_best_n": component.get("best_n", 2),
                 }
             )
+        initial["activity_weight"] = act_comp["weight_percent"] if act_comp else "0"
         initial.update({f"maximum_{key}": definition["assessments"][key] for key in KEYS})
         super().__init__(*args, **kwargs)
         for key in KEYS:
@@ -172,12 +184,31 @@ class RulesForm(MutationForm):
         result = default_rule()
         result.update(final_maximum=str(data["final_maximum"]), rounding=data["rounding"])
         result["assessments"] = {key: str(data[f"maximum_{key}"]) for key in KEYS}
-        for prefix, component in zip(["assignment", "test"], result["components"], strict=True):
-            component.update(
-                weight_percent=str(data[f"{prefix}_weight"]),
-                aggregation=data[f"{prefix}_method"],
-                best_n=data[f"{prefix}_best_n"],
-            )
+        act_w = data.get("activity_weight") or 0
+        assign_comp, test_comp = result["components"][0], result["components"][1]
+        assign_comp.update(
+            assessment_keys=["A1", "A2"] if act_w else ["A1", "A2", "A3"],
+            weight_percent=str(data["assignment_weight"]),
+            aggregation=data["assignment_method"],
+            best_n=data["assignment_best_n"],
+        )
+        test_comp.update(
+            weight_percent=str(data["test_weight"]),
+            aggregation=data["test_method"],
+            best_n=data["test_best_n"],
+        )
+        if act_w:
+            result["components"] = [
+                assign_comp,
+                {
+                    "id": "activity",
+                    "kind": "individual",
+                    "assessment_keys": ["A3"],
+                    "weight_percent": str(act_w),
+                    "aggregation": "individual",
+                },
+                test_comp,
+            ]
         return result
 
 

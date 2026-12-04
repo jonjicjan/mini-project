@@ -215,10 +215,13 @@ def build_export_snapshot(actor, register_id, *, through, draft):
         test_docx = "Final\nMarks"
         test_preview = "Final Marks"
 
+    has_activity = any(c.get("id") == "activity" and decimal(c.get("weight_percent", 0)) > 0 for c in rule.get("components", []))
+    a3_label = "Activity" if has_activity else "A3"
+
     labels = [
         "A1",
         "A2",
-        "A3",
+        a3_label,
         assign_docx,
         "Test I\nAtt. %",
         "Test I\nMarks",
@@ -234,7 +237,7 @@ def build_export_snapshot(actor, register_id, *, through, draft):
     preview_labels = [
         ("A1", f"/{maxima.get('A1', '25')}"),
         ("A2", f"/{maxima.get('A2', '25')}"),
-        ("A3", f"/{maxima.get('A3', '25')}"),
+        (a3_label, f"/{maxima.get('A3', '25')}"),
         (assign_preview, f"/{maxima['assignment']}"),
         ("Test I Att. %", ""),
         ("Test I Marks", f"/{maxima.get('T1', '25')}"),
