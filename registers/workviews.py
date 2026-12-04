@@ -520,7 +520,14 @@ def workspace(request, register_id, tab):
         summaries = attendance_summaries(register.pk, through=timezone.localdate())
         context["grid_sessions"] = sessions
         context["grid_rows"] = [
-            (student, [summaries[str(student.pk)]["sequence"].get(str(s.pk), "") for s in sessions])
+            (
+                student,
+                [
+                    (s, summaries[str(student.pk)]["sequence"].get(str(s.pk), ""))
+                    for s in sessions
+                ],
+                summaries[str(student.pk)],
+            )
             for student in register.students.all()
         ]
         context["sessions"] = sessions
@@ -854,6 +861,73 @@ def apply_timetable_slots(request, register_id):
             "count": len(sanitized_slots),
             "redirect": reverse("register-workspace", args=[register.pk, "timetable"]),
         })
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
+def toggle_attendance_cell(request, register_id):
+    """Toggle or set a single student's attendance cell directly from the register matrix."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    if register.archived_at:
+        return JsonResponse({"status": "error", "message": "Restore this register before editing attendance."}, status=400)
+
+    try:
+        body = json.loads(request.body)
+        session_id = str(body.get("session_id") or "")
+        enrollment_id = str(body.get("enrollment_id") or "")
+        requested_status = body.get("status", "toggle")
+    except Exception:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    from attendance.models import AttendanceEntry
+
+    session = Session.objects.filter(register=register, pk=session_id).first()
+    student = Enrollment.objects.filter(register=register, pk=enrollment_id).first()
+    if not session or not student:
+        return JsonResponse({"status": "error", "message": "Session or student not found."}, status=404)
+
+    if not eligible(student, session.date):
+        return JsonResponse({"status": "error", "message": "Student is not eligible on this date."}, status=400)
+
+    existing = AttendanceEntry.objects.filter(enrollment=student, session=session).first()
+    current_status = existing.status if existing else "unmarked"
+    if requested_status == "toggle":
+        new_status = "absent" if current_status == "present" else "present"
+    else:
+        new_status = requested_status
+
+    try:
+        res = save_attendance(
+            request.user,
+            register.pk,
+            session_id=session.pk,
+            cells=[{"enrollment_id": str(student.pk), "status": new_status}],
+            complete=False,
+            expected_revision=register.revision,
+            request_id=uuid.uuid4(),
+        )
+        summaries = attendance_summaries(register.pk, through=timezone.localdate())
+        st_summary = summaries.get(str(student.pk), {})
+        return JsonResponse(
+            {
+                "status": "ok",
+                "new_status": new_status,
+                "sequence": st_summary.get("sequence", {}),
+                "attended": st_summary.get("attended", 0),
+                "eligible": st_summary.get("eligible", 0),
+                "percentage": float(st_summary["percentage"]) if st_summary.get("percentage") is not None else None,
+                "revision": res.get("revision"),
+            }
+        )
+    except DomainError as error:
+        return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
     except Exception as e:
         return JsonResponse({"status": "error", "message": str(e)}, status=400)
 

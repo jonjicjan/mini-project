@@ -1,49 +1,160 @@
 {% if grid_sessions %}
-<section class="panel spaced">
+<section class="panel spaced real-register-panel">
   <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
     <div>
-      <h2>Cumulative Attendance Matrix</h2>
-      <p class="muted">Sequential class counter across sessions. Red <strong>A</strong> denotes recorded absence. Click any date column header to edit.</p>
+      <h2>Attendance Register Sheet</h2>
+      <p class="muted">Works just like a real register book: <strong>click any cell</strong> in a conducted class to toggle Present (running count) ↔ Red <strong>A</strong> (Absent), or click a date header to open that class below.</p>
     </div>
-    <span class="badge">{{ grid_sessions|length }} Sessions Tracked</span>
+    <span class="badge">{{ grid_sessions|length }} Classes</span>
   </div>
 
-  <div class="table-scroll">
-    <table class="attendance-matrix-table">
+  <div class="table-scroll real-register-scroll">
+    <table class="real-register-table" id="real-register-matrix" data-toggle-url="{% url 'attendance-toggle-cell' register.pk %}">
       <thead>
         <tr>
-          <th scope="col" style="min-width: 180px;">Student Roster</th>
+          <th scope="col" class="sticky-col col-sl">Sl.</th>
+          <th scope="col" class="sticky-col col-usn">USN</th>
+          <th scope="col" class="sticky-col col-name">Student Name</th>
           {% for session in grid_sessions %}
-          <th scope="col" class="session-col-header" style="text-align: center; min-width: 68px;">
-            <a href="?session={{ session.pk }}" class="session-header-link" title="Click to view/edit attendance for {{ session.date|date:'d M Y' }}">
-              <span class="session-date">{{ session.date|date:'d M' }}</span>
+          <th scope="col" class="session-col-header {% if selected and session.pk == selected.pk %}active-session-col{% endif %}">
+            <a href="?session={{ session.pk }}" class="session-header-link" title="Open {{ session.date|date:'d M Y' }} (P{{ session.period }}) below">
+              <span class="session-date">{{ session.date|date:'d/m' }}</span>
               <span class="session-period">P{{ session.period }}</span>
             </a>
             <small class="session-type-pill {% if session.kind == 'test' %}test-pill{% endif %}">
-              {% if session.kind == 'test' %}T{{ session.test_number }}{% else %}{{ session.status|slice:':4' }}{% endif %}
+              {% if session.kind == 'test' %}T{{ session.test_number }}{% elif session.status == 'conducted' %}✓{% else %}Plan{% endif %}
             </small>
           </th>
           {% endfor %}
+          <th scope="col" class="col-total">Att/Elig</th>
+          <th scope="col" class="col-pct">%</th>
         </tr>
       </thead>
       <tbody>
-        {% for student,cells in grid_rows %}
-        <tr>
-          <th scope="row">
-            <div class="student-name-cell">
-              <strong>{{ student.name }}</strong>
-              <code class="code-pill">{{ student.usn }}</code>
-            </div>
-          </th>
-          {% for value in cells %}
-          <td class="{% if value == 'A' %}absence-cell{% elif value == '—' %}na-cell{% else %}present-cell{% endif %}" style="text-align: center; font-family: var(--font-mono);">
-            {{ value }}
-          </td>
+        {% for student,cell_pairs,summary in grid_rows %}
+        <tr data-student-id="{{ student.pk }}">
+          <td class="sticky-col col-sl" style="text-align: center;">{{ student.serial_number }}</td>
+          <td class="sticky-col col-usn"><code>{{ student.usn }}</code></td>
+          <th scope="row" class="sticky-col col-name">{{ student.name }}</th>
+          {% for sess,value in cell_pairs %}
+          <td
+            class="reg-cell {% if value == 'A' %}absence-cell{% elif value == '—' %}na-cell{% elif value %}present-cell{% endif %} {% if sess.status == 'conducted' and value != '—' and not register.archived_at %}editable-reg-cell{% endif %}"
+            data-session-id="{{ sess.pk }}"
+            data-student-id="{{ student.pk }}"
+            title="{% if sess.status == 'conducted' and value != '—' %}Click to toggle Present / Absent{% else %}{{ sess.date|date:'d M' }} P{{ sess.period }}{% endif %}"
+          >{{ value }}</td>
           {% endfor %}
+          <td class="col-total reg-row-total"><strong>{{ summary.attended }}</strong>/{{ summary.eligible }}</td>
+          <td class="col-pct reg-row-pct">
+            <span class="percentage-pill {% if summary.percentage != None and summary.percentage < 75 %}percentage-low{% elif summary.percentage != None and summary.percentage >= 85 %}percentage-high{% endif %}">
+              {{ summary.percentage|floatformat:1|default:'—' }}{% if summary.percentage != None %}%{% endif %}
+            </span>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
+
+<style>
+  .real-register-scroll { border: 1.5px solid #94a3b8; border-radius: 8px; background: #fff; }
+  .real-register-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .real-register-table th, .real-register-table td { border: 1px solid #cbd5e1; padding: 6px 8px; }
+  .real-register-table thead th { background: #f8fafc; font-weight: 700; color: #1e293b; text-align: center; vertical-align: middle; }
+  .real-register-table .col-sl { width: 38px; min-width: 38px; text-align: center; }
+  .real-register-table .col-usn { min-width: 112px; font-size: 12px; }
+  .real-register-table .col-name { min-width: 170px; text-align: left; font-weight: 600; white-space: nowrap; }
+  .real-register-table .active-session-col { background: #eff6ff !important; border-bottom: 2px solid #2563eb; }
+  .real-register-table .reg-cell { text-align: center; font-family: var(--font-mono, monospace); font-weight: 600; min-width: 44px; user-select: none; }
+  .real-register-table .editable-reg-cell { cursor: pointer; transition: background 0.12s; }
+  .real-register-table .editable-reg-cell:hover { background: #e0f2fe !important; outline: 1.5px solid #38bdf8; }
+  .real-register-table .absence-cell { color: #dc2626; font-weight: 800; background: #fef2f2; }
+  .real-register-table .present-cell { color: #0f172a; }
+  .real-register-table .na-cell { color: #94a3b8; background: #f8fafc; }
+  .real-register-table .col-total, .real-register-table .col-pct { text-align: center; white-space: nowrap; background: #f8fafc; }
+</style>
+
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  var matrix = document.getElementById("real-register-matrix");
+  if (!matrix) return;
+  var toggleUrl = matrix.dataset.toggleUrl;
+
+  function getCookie(name) {
+    var v = document.cookie.match("(^|;) ?" + name + "=([^;]*)(;|$)");
+    return v ? v[2] : "";
+  }
+
+  matrix.addEventListener("click", async function(e) {
+    var cell = e.target.closest(".editable-reg-cell");
+    if (!cell || cell.dataset.busy === "1") return;
+    cell.dataset.busy = "1";
+    cell.style.opacity = "0.5";
+
+    var row = cell.closest("tr");
+    var csrfInput = document.querySelector("input[name='csrfmiddlewaretoken']");
+    var csrfToken = csrfInput ? csrfInput.value : getCookie("csrftoken");
+
+    try {
+      var resp = await fetch(toggleUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrfToken
+        },
+        body: JSON.stringify({
+          session_id: cell.dataset.sessionId,
+          enrollment_id: cell.dataset.studentId,
+          status: "toggle"
+        })
+      });
+      var data = await resp.json();
+      if (!resp.ok || data.status !== "ok") {
+        if (data.login_url) { window.location.href = data.login_url; return; }
+        alert(data.message || "Could not update attendance cell.");
+        return;
+      }
+
+      // Update entire row's running count sequence (1, 2, A, 3...)
+      row.querySelectorAll(".reg-cell").forEach(function(c) {
+        var sid = c.dataset.sessionId;
+        var val = (data.sequence && data.sequence[sid]) || "";
+        c.textContent = val;
+        c.classList.remove("absence-cell", "present-cell", "na-cell");
+        if (val === "A") c.classList.add("absence-cell");
+        else if (val === "—") c.classList.add("na-cell");
+        else if (val) c.classList.add("present-cell");
+      });
+
+      var totalEl = row.querySelector(".reg-row-total");
+      if (totalEl) totalEl.innerHTML = "<strong>" + data.attended + "</strong>/" + data.eligible;
+
+      var pctEl = row.querySelector(".reg-row-pct .percentage-pill");
+      if (pctEl) {
+        if (data.percentage === null || data.percentage === undefined) {
+          pctEl.textContent = "—";
+          pctEl.classList.remove("percentage-low", "percentage-high");
+        } else {
+          pctEl.textContent = data.percentage.toFixed(1) + "%";
+          pctEl.classList.toggle("percentage-low", data.percentage < 75);
+          pctEl.classList.toggle("percentage-high", data.percentage >= 85);
+        }
+      }
+
+      // Keep any open session form's expected_revision in sync so Complete Class works without reload
+      if (data.revision !== undefined) {
+        document.querySelectorAll("input[name='expected_revision']").forEach(function(inp) {
+          inp.value = data.revision;
+        });
+      }
+    } catch (err) {
+      alert("Network error updating attendance: " + err.message);
+    } finally {
+      cell.dataset.busy = "0";
+      cell.style.opacity = "1";
+    }
+  });
+});
+</script>
 {% endif %}

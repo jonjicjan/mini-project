@@ -691,4 +691,82 @@ def test_delete_timetable_slot_and_clear_all(client, faculty, register):
     assert register.timetable_entries.count() == 0
 
 
+def test_any_day_attendance_launcher_and_direct_matrix_toggle(client, faculty, register):
+    import json
+
+    client.force_login(faculty)
+    # Enroll 1 student
+    apply_paste(
+        faculty,
+        register.pk,
+        table="students",
+        rows=[{"usn": "1KS24AI001", "name": "Aarav", "eligible_from": date(2026, 9, 1)}],
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    student = register.students.get(usn="1KS24AI001")
+    register.refresh_from_db()
+
+    # Open/create session for any day directly from Attendance tab
+    resp = client.post(
+        reverse("register-workspace", args=[register.pk, "attendance"]),
+        {
+            "action": "open_or_create_session",
+            "scheduled_date": "2026-09-10",
+            "period": "2",
+            "start_time": "09:25",
+            "end_time": "10:20",
+            "expected_revision": register.revision,
+            "request_id": str(uuid.uuid4()),
+        },
+    )
+    assert resp.status_code == 302
+    session = register.sessions.get(scheduled_date=date(2026, 9, 10), period="2")
+    register.refresh_from_db()
+
+    # Complete class (marks Aarav present)
+    save_attendance(
+        faculty,
+        register.pk,
+        session_id=session.pk,
+        cells=[],
+        complete=True,
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+
+    # Toggle cell directly via matrix endpoint (Present -> Absent)
+    toggle_url = reverse("attendance-toggle-cell", args=[register.pk])
+    resp_toggle = client.post(
+        toggle_url,
+        data=json.dumps(
+            {"session_id": str(session.pk), "enrollment_id": str(student.pk), "status": "toggle"}
+        ),
+        content_type="application/json",
+    )
+    assert resp_toggle.status_code == 200
+    payload = resp_toggle.json()
+    assert payload["status"] == "ok"
+    assert payload["new_status"] == "absent"
+    assert payload["sequence"][str(session.pk)] == "A"
+    assert payload["attended"] == 0
+    assert payload["percentage"] == 0.0
+
+    # Toggle again (Absent -> Present)
+    resp_toggle2 = client.post(
+        toggle_url,
+        data=json.dumps(
+            {"session_id": str(session.pk), "enrollment_id": str(student.pk), "status": "toggle"}
+        ),
+        content_type="application/json",
+    )
+    assert resp_toggle2.status_code == 200
+    payload2 = resp_toggle2.json()
+    assert payload2["new_status"] == "present"
+    assert payload2["sequence"][str(session.pk)] == "1"
+    assert payload2["attended"] == 1
+    assert payload2["percentage"] == 100.0
+
+
+
 
