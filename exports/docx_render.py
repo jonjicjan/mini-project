@@ -349,47 +349,44 @@ class Booklet:
                 cell = header_rows[0].cells[index].merge(header_rows[2].cells[index])
                 self.text(cell, label, 25, size=8, bold=True)
         if leaf.kind == "assessment":
-            labels = self.snapshot["assessments"].get("labels")
-            if labels:
-                labels = list(labels)
-            else:
-                labels = [
-                    "A1",
-                    "A2",
-                    "A3",
-                    "Assign.\navg.",
-                    "Test I\nAtt. %",
-                    "Test I\nMarks",
-                    "Test II\nAtt. %",
-                    "Test II\nMarks",
-                    "Test III\nAtt. %",
-                    "Test III\nMarks",
-                    "Final\nAtt. %",
-                    "Final\nMarks",
-                    "Overall",
-                ]
-                if self.snapshot["assessments"].get("weighted_contributions"):
-                    labels[3], labels[11] = "Assign.\ncontrib.", "Test\ncontrib."
             maxima = self.snapshot["assessments"]["maxima"]
-            maxkeys = [
-                "A1",
-                "A2",
-                "A3",
-                "assignment",
-                None,
-                "T1",
-                None,
-                "T2",
-                None,
-                "T3",
-                None,
-                "test",
-                "overall",
+            assign_max = maxima.get("assignment", "25")
+            test_max = maxima.get("test", "25")
+            overall_max = maxima.get("overall", "50")
+
+            # Top grouped header tier (merged across header_rows[0]..header_rows[1])
+            groups = [
+                (5, 8, f"ASSIGNMENT MARKS ({assign_max})"),
+                (9, 10, "I TEST"),
+                (11, 12, "II TEST"),
+                (13, 14, "III TEST"),
+                (15, 16, "FINAL"),
             ]
-            for i, (label, key) in enumerate(zip(labels, maxkeys, strict=True), 5):
-                cell = header_rows[0].cells[i].merge(header_rows[2].cells[i])
-                maximum = f"\n/{maxima[key]}" if key else ""
-                self.text(cell, label + maximum, 25, size=6.5, bold=True)
+            for start_col, end_col, title in groups:
+                cell = header_rows[0].cells[start_col].merge(header_rows[1].cells[end_col])
+                self.text(cell, title, 12, size=6.5, bold=True)
+
+            # Final Avg column spans all 3 header rows
+            final_cell = header_rows[0].cells[17].merge(header_rows[2].cells[17])
+            self.text(final_cell, f"FINAL\nAVG\n({overall_max})", 25, size=6.5, bold=True)
+
+            # Sub-header tier (header_rows[2])
+            sub_headers = [
+                f"A1\n/{maxima.get('A1', '25')}",
+                f"A2\n/{maxima.get('A2', '25')}",
+                f"A3\n/{maxima.get('A3', '25')}",
+                f"Avg\n({assign_max})",
+                "ATT%",
+                f"Marks\n({maxima.get('T1', '25')})",
+                "ATT%",
+                f"Marks\n({maxima.get('T2', '25')})",
+                "ATT%",
+                f"Marks\n({maxima.get('T3', '25')})",
+                "ATT%",
+                f"Marks\n({test_max})",
+            ]
+            for col_idx, sub_label in enumerate(sub_headers, 5):
+                self.text(header_rows[2].cells[col_idx], sub_label, 13, size=6.5, bold=True)
         students = self.snapshot["students"]
         for index in range(leaf.student_start, leaf.student_end):
             row = self.row(table, STUDENT_ROW_MM)

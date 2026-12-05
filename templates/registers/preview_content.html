@@ -159,12 +159,15 @@
                     <th class="session-col-hdr">{{ forloop.counter|add:page.session_start|add:'-1' }}</th>
                     {% endfor %}
                     {% if page.kind == 'assessment' %}
-                      {% for label, max_val in page.assessment_headers %}
-                      <th class="assess-hdr" rowspan="3">
-                        <div class="assess-title">{{ label }}</div>
-                        {% if max_val %}<div class="assess-max">{{ max_val }}</div>{% endif %}
+                      <th class="assess-hdr" colspan="4" rowspan="2" style="text-align: center;">ASSIGNMENT MARKS ({{ page.assessment_headers.3.1|cut:'/' }})</th>
+                      <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">I TEST</th>
+                      <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">II TEST</th>
+                      <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">III TEST</th>
+                      <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">FINAL</th>
+                      <th class="assess-hdr" rowspan="3" style="text-align: center;">
+                        <div class="assess-title">FINAL<br>AVG</div>
+                        <div class="assess-max">({{ page.assessment_headers.12.1|cut:'/' }})</div>
                       </th>
-                      {% endfor %}
                     {% endif %}
                   </tr>
 
@@ -175,7 +178,7 @@
                     {% endfor %}
                   </tr>
 
-                  <!-- Header row 3: Dates -->
+                  <!-- Header row 3: Dates & Assessment Sub-headers -->
                   <tr class="header-dates">
                     {% for s in page.sessions %}
                     <th class="session-col-hdr date-cell">
@@ -184,6 +187,20 @@
                       {% endif %}
                     </th>
                     {% endfor %}
+                    {% if page.kind == 'assessment' %}
+                      <th class="assess-hdr">A1<div class="assess-max">{{ page.assessment_headers.0.1 }}</div></th>
+                      <th class="assess-hdr">A2<div class="assess-max">{{ page.assessment_headers.1.1 }}</div></th>
+                      <th class="assess-hdr">A3<div class="assess-max">{{ page.assessment_headers.2.1 }}</div></th>
+                      <th class="assess-hdr">Avg<div class="assess-max">({{ page.assessment_headers.3.1|cut:'/' }})</div></th>
+                      <th class="assess-hdr">ATT%</th>
+                      <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.5.1|cut:'/' }})</div></th>
+                      <th class="assess-hdr">ATT%</th>
+                      <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.7.1|cut:'/' }})</div></th>
+                      <th class="assess-hdr">ATT%</th>
+                      <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.9.1|cut:'/' }})</div></th>
+                      <th class="assess-hdr">ATT%</th>
+                      <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.11.1|cut:'/' }})</div></th>
+                    {% endif %}
                   </tr>
                 </thead>
 
@@ -241,6 +258,8 @@
               <div class="sig-cell">
                 {% if page.is_half %}
                 Signature of HOD
+                {% elif page.kind == 'assessment' %}
+                Signature of the Faculty with date
                 {% else %}
                 Signature of Faculty &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Signature of HOD
                 {% endif %}
