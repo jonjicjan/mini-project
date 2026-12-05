@@ -10,6 +10,8 @@ import io
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from scheduling.ocr_utils import ServerOcrUnavailableError, run_tesseract_tsv
+
 try:
     from pypdf import PdfReader
 except ImportError:
@@ -420,19 +422,46 @@ def parse_timetable_from_image(
         except Exception:
             pass
 
-    # If spatial word coordinates were obtained from the image grid, perform 2D spatial extraction
+    if not words_data and not raw_text:
+        tess_res = run_tesseract_tsv(pil_img)
+        if tess_res is not None:
+            raw_text, words_data = tess_res
+        elif winocr is None:
+            raise ServerOcrUnavailableError("Server OCR engine unavailable.")
+
+    return parse_timetable_from_ocr_payload(
+        words_data,
+        raw_text,
+        img_width=float(pil_img.width),
+        img_height=float(pil_img.height),
+        subject_filter=subject_filter,
+        term_start=term_start,
+        term_end=term_end,
+    )
+
+
+def parse_timetable_from_ocr_payload(
+    words_data: List[Dict[str, Any]],
+    raw_text: str,
+    *,
+    img_width: float = 1000.0,
+    img_height: float = 800.0,
+    subject_filter: Optional[str] = None,
+    term_start: Optional[date] = None,
+    term_end: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Parse timetable slots from pre-extracted OCR words and/or raw text."""
     if words_data and len(words_data) > 10:
         return extract_slots_from_spatial_words(
             words_data,
             raw_text=raw_text,
-            img_width=pil_img.width,
-            img_height=pil_img.height,
+            img_width=img_width,
+            img_height=img_height,
             subject_filter=subject_filter,
             term_start=term_start,
             term_end=term_end,
         )
 
-    # Fallback to general textual timetable parser
     return parse_timetable_text(
         raw_text,
         subject_filter=subject_filter,

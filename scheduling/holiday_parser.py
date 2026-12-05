@@ -12,6 +12,7 @@ import io
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from .ocr_utils import ServerOcrUnavailableError, run_tesseract_tsv
 from .timetable_parser import (
     _preprocess_image_for_ocr,
     extract_text_from_pdf,
@@ -397,11 +398,37 @@ def parse_holidays_from_image(
                     key = (int(cw["x"] / 15), int(cw["y"] / 15))
                     if key not in existing_boxes:
                         words_data.append(cw)
+    else:
+        tess_res = run_tesseract_tsv(pil_img)
+        if tess_res is not None:
+            raw_text, words_data = tess_res
+        else:
+            raise ServerOcrUnavailableError("Server OCR engine unavailable.")
 
+    return parse_holidays_from_ocr_payload(
+        words_data,
+        raw_text,
+        img_width=float(pil_img.width),
+        img_height=float(pil_img.height),
+        term_start=term_start,
+        term_end=term_end,
+    )
+
+
+def parse_holidays_from_ocr_payload(
+    words_data: List[Dict[str, Any]],
+    raw_text: str,
+    *,
+    img_width: float = 1000.0,
+    img_height: float = 800.0,
+    term_start: Optional[date] = None,
+    term_end: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Parse holiday entries from pre-extracted OCR words and/or raw text."""
     holidays: List[Dict[str, str]] = []
     if words_data and ("CALENDAR" in raw_text.upper() or "WEEK" in raw_text.upper()):
         holidays = _parse_calendar_grid_words(
-            words_data, raw_text, float(pil_img.width), float(pil_img.height), term_start, term_end
+            words_data, raw_text, float(img_width), float(img_height), term_start, term_end
         )
 
     if not holidays and raw_text:

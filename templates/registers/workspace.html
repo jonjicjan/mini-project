@@ -596,7 +596,29 @@ document.addEventListener("DOMContentLoaded", function () {
         return;
       }
 
-      if (!resp.ok || data.status !== "ok") {
+      if (data && data.status === "needs_client_ocr") {
+        statusMsg.textContent = "Running browser OCR engine (first load may take a few seconds)...";
+        const ocr = await window.__runBrowserOcr(selectedFile, function (pct) {
+          const p = Math.min(92, 45 + Math.round(pct * 0.45));
+          progressBar.style.width = p + "%";
+          progressText.textContent = p + "%";
+        });
+        const ocrFd = new FormData();
+        ocrFd.append("subject_filter", subjectFilterInput ? subjectFilterInput.value : "");
+        ocrFd.append("ocr_text", ocr.text);
+        ocrFd.append("ocr_words", JSON.stringify(ocr.words));
+        ocrFd.append("img_width", String(ocr.width));
+        ocrFd.append("img_height", String(ocr.height));
+        const resp2 = await fetch("{% url 'timetable-upload-ocr' register.pk %}", {
+          method: "POST",
+          headers: { "X-CSRFToken": getCsrfToken() },
+          body: ocrFd,
+        });
+        data = await resp2.json();
+        if (!resp2.ok || data.status !== "ok") {
+          throw new Error((data && data.message) || "Failed to parse timetable file.");
+        }
+      } else if (!resp.ok || data.status !== "ok") {
         throw new Error(data.message || "Failed to parse timetable file.");
       }
 
@@ -1531,7 +1553,28 @@ document.addEventListener("DOMContentLoaded", function() {
         body: fd
       });
       var data = await resp.json();
-      if (!resp.ok || data.status !== "ok") {
+      if (data && data.status === "needs_client_ocr" && fileInp && fileInp.files[0]) {
+        statusEl.textContent = "Running browser OCR engine...";
+        var ocr = await window.__runBrowserOcr(fileInp.files[0], function (pct) {
+          statusEl.textContent = "Running browser OCR engine (" + pct + "%)...";
+        });
+        var ocrFd = new FormData();
+        ocrFd.append("ocr_text", ocr.text);
+        ocrFd.append("ocr_words", JSON.stringify(ocr.words));
+        ocrFd.append("img_width", String(ocr.width));
+        ocrFd.append("img_height", String(ocr.height));
+        var resp2 = await fetch("{% url 'holiday-upload-ocr' register.pk %}", {
+          method: "POST",
+          headers: { "X-CSRFToken": csrfToken },
+          body: ocrFd
+        });
+        data = await resp2.json();
+        if (!resp2.ok || data.status !== "ok") {
+          statusEl.textContent = (data && data.message) || "Could not scan holidays.";
+          scanBtn.disabled = false;
+          return;
+        }
+      } else if (!resp.ok || data.status !== "ok") {
         if (data.login_url) { window.location.href = data.login_url; return; }
         statusEl.textContent = data.message || "Could not scan holidays.";
         scanBtn.disabled = false;
@@ -1866,4 +1909,57 @@ document.addEventListener("DOMContentLoaded", function() {
   {% endif %}
 </section>
 {% endif %}
+<script>
+window.__runBrowserOcr = async function (file, onProgress) {
+  if (!window.Tesseract) {
+    await new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+      s.onload = resolve;
+      s.onerror = function () { reject(new Error("Could not load browser OCR library.")); };
+      document.head.appendChild(s);
+    });
+  }
+  var url = URL.createObjectURL(file);
+  try {
+    var img = await new Promise(function (resolve, reject) {
+      var i = new Image();
+      i.onload = function () { resolve(i); };
+      i.onerror = function () { reject(new Error("Could not decode image file.")); };
+      i.src = url;
+    });
+    var scale = img.width < 1800 ? Math.min(2.5, 2200 / Math.max(1, img.width)) : 1;
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    var ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (typeof ctx.filter !== "undefined") {
+      ctx.filter = "grayscale(100%) contrast(140%)";
+    }
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    var res = await window.Tesseract.recognize(canvas, "eng", {
+      logger: function (m) {
+        if (m && m.status === "recognizing text" && typeof onProgress === "function") {
+          onProgress(Math.round((m.progress || 0) * 100));
+        }
+      }
+    });
+    var words = ((res && res.data && res.data.words) || []).map(function (w) {
+      var b = w.bbox || { x0: 0, y0: 0, x1: 0, y1: 0 };
+      return { text: w.text || "", x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 };
+    });
+    return {
+      text: (res && res.data && res.data.text) || "",
+      words: words,
+      width: canvas.width,
+      height: canvas.height
+    };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+};
+</script>
 {% endblock %}

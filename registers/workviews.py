@@ -30,9 +30,11 @@ from registers.entries import apply_paste, mutate_register, save_rows
 from registers.models import Enrollment, LessonPlanRow
 from registers.paste import FIELDS, preview_paste
 from registers.services import owned_register
+from scheduling.ocr_utils import ServerOcrUnavailableError
 from scheduling.timetable_parser import (
     extract_text_from_pdf,
     parse_timetable_from_image,
+    parse_timetable_from_ocr_payload,
     parse_timetable_text,
 )
 from scheduling.models import Holiday, ScheduleConflict, Session, TimetableEntry
@@ -806,6 +808,40 @@ def parse_timetable_upload(request, register_id):
     raw_text = request.POST.get("raw_text", "").strip()
     uploaded_file = request.FILES.get("file")
 
+    ocr_text = request.POST.get("ocr_text", "").strip()
+    ocr_words_raw = request.POST.get("ocr_words", "").strip()
+    if ocr_text or ocr_words_raw:
+        try:
+            words_data = json.loads(ocr_words_raw) if ocr_words_raw else []
+        except Exception:
+            words_data = []
+        try:
+            img_width = float(request.POST.get("img_width") or 1000.0)
+            img_height = float(request.POST.get("img_height") or 800.0)
+        except (TypeError, ValueError):
+            img_width, img_height = 1000.0, 800.0
+        parsed = parse_timetable_from_ocr_payload(
+            words_data,
+            ocr_text,
+            img_width=img_width,
+            img_height=img_height,
+            subject_filter=subject_filter,
+            term_start=register.term_start,
+            term_end=register.term_end,
+        )
+        return JsonResponse(
+            {
+                "status": "ok",
+                "slots": parsed.get("slots", []),
+                "all_slots": parsed.get("all_slots", []),
+                "detected_subjects": parsed.get("detected_subjects", []),
+                "total": parsed.get("total_extracted", len(parsed.get("slots", []))),
+                "filter_matched": parsed.get("filter_matched", True),
+                "raw_text": parsed.get("raw_text", "")[:3000],
+                "subject_filter": subject_filter,
+            }
+        )
+
     if uploaded_file:
         filename = uploaded_file.name.lower()
         if filename.endswith(".pdf"):
@@ -835,6 +871,8 @@ def parse_timetable_upload(request, register_id):
                         "subject_filter": subject_filter,
                     }
                 )
+            except ServerOcrUnavailableError:
+                return JsonResponse({"status": "needs_client_ocr"})
             except Exception as e:
                 logger.exception("Image timetable OCR failed")
                 return JsonResponse(
@@ -1039,10 +1077,43 @@ def parse_holiday_upload(request, register_id):
     except Exception as e:
         return JsonResponse({"status": "error", "message": str(e)}, status=404)
 
-    from scheduling.holiday_parser import parse_holidays_from_image, parse_holidays_text
+    from scheduling.holiday_parser import (
+        parse_holidays_from_image,
+        parse_holidays_from_ocr_payload,
+        parse_holidays_text,
+    )
 
     raw_text = request.POST.get("raw_text", "").strip()
     uploaded_file = request.FILES.get("file")
+
+    ocr_text = request.POST.get("ocr_text", "").strip()
+    ocr_words_raw = request.POST.get("ocr_words", "").strip()
+    if ocr_text or ocr_words_raw:
+        try:
+            words_data = json.loads(ocr_words_raw) if ocr_words_raw else []
+        except Exception:
+            words_data = []
+        try:
+            img_width = float(request.POST.get("img_width") or 1000.0)
+            img_height = float(request.POST.get("img_height") or 800.0)
+        except (TypeError, ValueError):
+            img_width, img_height = 1000.0, 800.0
+        parsed = parse_holidays_from_ocr_payload(
+            words_data,
+            ocr_text,
+            img_width=img_width,
+            img_height=img_height,
+            term_start=register.term_start,
+            term_end=register.term_end,
+        )
+        return JsonResponse(
+            {
+                "status": "ok",
+                "holidays": parsed.get("holidays", []),
+                "total": parsed.get("total", 0),
+                "raw_text": parsed.get("raw_text", "")[:2500],
+            }
+        )
 
     if uploaded_file:
         filename = uploaded_file.name.lower()
@@ -1065,6 +1136,8 @@ def parse_holiday_upload(request, register_id):
                         "raw_text": parsed.get("raw_text", "")[:2500],
                     }
                 )
+            except ServerOcrUnavailableError:
+                return JsonResponse({"status": "needs_client_ocr"})
             except Exception as e:
                 return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
         elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
@@ -1329,10 +1402,43 @@ def parse_holiday_upload(request, register_id):
     except Exception as e:
         return JsonResponse({"status": "error", "message": str(e)}, status=404)
 
-    from scheduling.holiday_parser import parse_holidays_from_image, parse_holidays_text
+    from scheduling.holiday_parser import (
+        parse_holidays_from_image,
+        parse_holidays_from_ocr_payload,
+        parse_holidays_text,
+    )
 
     raw_text = request.POST.get("raw_text", "").strip()
     uploaded_file = request.FILES.get("file")
+
+    ocr_text = request.POST.get("ocr_text", "").strip()
+    ocr_words_raw = request.POST.get("ocr_words", "").strip()
+    if ocr_text or ocr_words_raw:
+        try:
+            words_data = json.loads(ocr_words_raw) if ocr_words_raw else []
+        except Exception:
+            words_data = []
+        try:
+            img_width = float(request.POST.get("img_width") or 1000.0)
+            img_height = float(request.POST.get("img_height") or 800.0)
+        except (TypeError, ValueError):
+            img_width, img_height = 1000.0, 800.0
+        parsed = parse_holidays_from_ocr_payload(
+            words_data,
+            ocr_text,
+            img_width=img_width,
+            img_height=img_height,
+            term_start=register.term_start,
+            term_end=register.term_end,
+        )
+        return JsonResponse(
+            {
+                "status": "ok",
+                "holidays": parsed.get("holidays", []),
+                "total": parsed.get("total", 0),
+                "raw_text": parsed.get("raw_text", "")[:2500],
+            }
+        )
 
     if uploaded_file:
         filename = uploaded_file.name.lower()
@@ -1355,6 +1461,8 @@ def parse_holiday_upload(request, register_id):
                         "raw_text": parsed.get("raw_text", "")[:2500],
                     }
                 )
+            except ServerOcrUnavailableError:
+                return JsonResponse({"status": "needs_client_ocr"})
             except Exception as e:
                 return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
         elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
@@ -1526,10 +1634,43 @@ def parse_holiday_upload(request, register_id):
     except Exception as e:
         return JsonResponse({"status": "error", "message": str(e)}, status=404)
 
-    from scheduling.holiday_parser import parse_holidays_from_image, parse_holidays_text
+    from scheduling.holiday_parser import (
+        parse_holidays_from_image,
+        parse_holidays_from_ocr_payload,
+        parse_holidays_text,
+    )
 
     raw_text = request.POST.get("raw_text", "").strip()
     uploaded_file = request.FILES.get("file")
+
+    ocr_text = request.POST.get("ocr_text", "").strip()
+    ocr_words_raw = request.POST.get("ocr_words", "").strip()
+    if ocr_text or ocr_words_raw:
+        try:
+            words_data = json.loads(ocr_words_raw) if ocr_words_raw else []
+        except Exception:
+            words_data = []
+        try:
+            img_width = float(request.POST.get("img_width") or 1000.0)
+            img_height = float(request.POST.get("img_height") or 800.0)
+        except (TypeError, ValueError):
+            img_width, img_height = 1000.0, 800.0
+        parsed = parse_holidays_from_ocr_payload(
+            words_data,
+            ocr_text,
+            img_width=img_width,
+            img_height=img_height,
+            term_start=register.term_start,
+            term_end=register.term_end,
+        )
+        return JsonResponse(
+            {
+                "status": "ok",
+                "holidays": parsed.get("holidays", []),
+                "total": parsed.get("total", 0),
+                "raw_text": parsed.get("raw_text", "")[:2500],
+            }
+        )
 
     if uploaded_file:
         filename = uploaded_file.name.lower()
@@ -1552,6 +1693,8 @@ def parse_holiday_upload(request, register_id):
                         "raw_text": parsed.get("raw_text", "")[:2500],
                     }
                 )
+            except ServerOcrUnavailableError:
+                return JsonResponse({"status": "needs_client_ocr"})
             except Exception as e:
                 return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
         elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
@@ -1816,10 +1959,43 @@ def parse_holiday_upload(request, register_id):
     except Exception as e:
         return JsonResponse({"status": "error", "message": str(e)}, status=404)
 
-    from scheduling.holiday_parser import parse_holidays_from_image, parse_holidays_text
+    from scheduling.holiday_parser import (
+        parse_holidays_from_image,
+        parse_holidays_from_ocr_payload,
+        parse_holidays_text,
+    )
 
     raw_text = request.POST.get("raw_text", "").strip()
     uploaded_file = request.FILES.get("file")
+
+    ocr_text = request.POST.get("ocr_text", "").strip()
+    ocr_words_raw = request.POST.get("ocr_words", "").strip()
+    if ocr_text or ocr_words_raw:
+        try:
+            words_data = json.loads(ocr_words_raw) if ocr_words_raw else []
+        except Exception:
+            words_data = []
+        try:
+            img_width = float(request.POST.get("img_width") or 1000.0)
+            img_height = float(request.POST.get("img_height") or 800.0)
+        except (TypeError, ValueError):
+            img_width, img_height = 1000.0, 800.0
+        parsed = parse_holidays_from_ocr_payload(
+            words_data,
+            ocr_text,
+            img_width=img_width,
+            img_height=img_height,
+            term_start=register.term_start,
+            term_end=register.term_end,
+        )
+        return JsonResponse(
+            {
+                "status": "ok",
+                "holidays": parsed.get("holidays", []),
+                "total": parsed.get("total", 0),
+                "raw_text": parsed.get("raw_text", "")[:2500],
+            }
+        )
 
     if uploaded_file:
         filename = uploaded_file.name.lower()
@@ -1842,6 +2018,8 @@ def parse_holiday_upload(request, register_id):
                         "raw_text": parsed.get("raw_text", "")[:2500],
                     }
                 )
+            except ServerOcrUnavailableError:
+                return JsonResponse({"status": "needs_client_ocr"})
             except Exception as e:
                 return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
         elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):

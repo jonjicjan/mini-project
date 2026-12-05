@@ -59,6 +59,8 @@ multidict==7.2.1
     # via yarl
 packaging==26.3
     # via deprecation
+pillow==13.0.0
+    # via -r requirements.in
 postgrest==2.34.1
     # via supabase
 propcache==0.5.4
