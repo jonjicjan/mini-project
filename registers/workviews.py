@@ -952,6 +952,104 @@ def toggle_attendance_cell(request, register_id):
 @api_login_required
 @never_cache
 @require_http_methods(["POST"])
+def save_preview_edits(request, register_id):
+    """Save inline edits made directly in Print Preview and optionally generate a fresh Word export."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    if register.archived_at:
+        return JsonResponse({"status": "error", "message": "Restore this register before editing it."}, status=400)
+
+    try:
+        body = json.loads(request.body)
+        reg_updates = body.get("register", {})
+        lesson_updates = body.get("lessons", [])
+        student_updates = body.get("students", [])
+        export_word = bool(body.get("export_word", False))
+        through_str = body.get("through")
+    except Exception:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    def apply_preview_changes(r):
+        editable_reg = {"academic_year", "branch", "semester", "section", "subject_code", "subject_name", "faculty_name"}
+        changed_reg_fields = []
+        for field, val in (reg_updates or {}).items():
+            if field in editable_reg and isinstance(val, str):
+                clean_val = val.strip()
+                if clean_val and getattr(r, field) != clean_val:
+                    setattr(r, field, clean_val)
+                    changed_reg_fields.append(field)
+        if changed_reg_fields:
+            r.full_clean()
+            r.save(update_fields=[*changed_reg_fields, "updated_at"])
+
+        for item in (lesson_updates or []):
+            lid = item.get("id")
+            if not lid:
+                continue
+            lesson = r.lessons.filter(pk=lid).first()
+            if not lesson:
+                continue
+            if "topic" in item:
+                lesson.topic = (item["topic"] or "").strip()
+            if "remarks" in item:
+                lesson.remarks = (item["remarks"] or "").strip()
+            lesson.revision += 1
+            lesson.save(update_fields=["topic", "remarks", "revision"])
+
+        for item in (student_updates or []):
+            sid = item.get("id")
+            if not sid:
+                continue
+            student = r.students.filter(pk=sid).first()
+            if not student:
+                continue
+            if "usn" in item and (item["usn"] or "").strip():
+                student.usn = item["usn"].strip().upper()
+            if "name" in item and (item["name"] or "").strip():
+                student.name = item["name"].strip()
+            student.revision += 1
+            student.save(update_fields=["usn", "name", "revision"])
+
+    try:
+        mutate_register(
+            request.user,
+            register.pk,
+            action="save_preview_edits",
+            values={"register": reg_updates, "lessons": len(lesson_updates), "students": len(student_updates)},
+            change=apply_preview_changes,
+            expected_revision=register.revision,
+            request_id=uuid.uuid4(),
+        )
+        register.refresh_from_db()
+        download_url = None
+        if export_word:
+            through_date = parse_date(through_str) if through_str else min(max(timezone.localdate(), register.term_start), register.term_end)
+            exp_res = create_export(
+                request.user,
+                register.pk,
+                through=through_date,
+                draft=True,
+                expected_revision=register.revision,
+                request_id=uuid.uuid4(),
+            )
+            export_id = exp_res["data"]["export_id"]
+            download_url = reverse("export-download", args=[export_id])
+            messages.success(request, "Preview edits saved and Word booklet (.docx) generated!")
+        else:
+            messages.success(request, "Preview edits saved to register.")
+        return JsonResponse({"status": "ok", "download_url": download_url, "revision": register.revision})
+    except DomainError as error:
+        return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
 def save_attendance_matrix(request, register_id):
     """Save batch attendance edits made directly in the Attendance Register Sheet."""
     try:
@@ -1020,6 +1118,104 @@ def save_attendance_matrix(request, register_id):
                 f"Saved {saved_count} attendance change(s) and updated running counts.",
             )
         return JsonResponse({"status": "ok", "saved": saved_count, "promoted": promoted_count, "revision": register.revision})
+    except DomainError as error:
+        return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
+def save_preview_edits(request, register_id):
+    """Save inline edits made directly in Print Preview and optionally generate a fresh Word export."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    if register.archived_at:
+        return JsonResponse({"status": "error", "message": "Restore this register before editing it."}, status=400)
+
+    try:
+        body = json.loads(request.body)
+        reg_updates = body.get("register", {})
+        lesson_updates = body.get("lessons", [])
+        student_updates = body.get("students", [])
+        export_word = bool(body.get("export_word", False))
+        through_str = body.get("through")
+    except Exception:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    def apply_preview_changes(r):
+        editable_reg = {"academic_year", "branch", "semester", "section", "subject_code", "subject_name", "faculty_name"}
+        changed_reg_fields = []
+        for field, val in (reg_updates or {}).items():
+            if field in editable_reg and isinstance(val, str):
+                clean_val = val.strip()
+                if clean_val and getattr(r, field) != clean_val:
+                    setattr(r, field, clean_val)
+                    changed_reg_fields.append(field)
+        if changed_reg_fields:
+            r.full_clean()
+            r.save(update_fields=[*changed_reg_fields, "updated_at"])
+
+        for item in (lesson_updates or []):
+            lid = item.get("id")
+            if not lid:
+                continue
+            lesson = r.lessons.filter(pk=lid).first()
+            if not lesson:
+                continue
+            if "topic" in item:
+                lesson.topic = (item["topic"] or "").strip()
+            if "remarks" in item:
+                lesson.remarks = (item["remarks"] or "").strip()
+            lesson.revision += 1
+            lesson.save(update_fields=["topic", "remarks", "revision"])
+
+        for item in (student_updates or []):
+            sid = item.get("id")
+            if not sid:
+                continue
+            student = r.students.filter(pk=sid).first()
+            if not student:
+                continue
+            if "usn" in item and (item["usn"] or "").strip():
+                student.usn = item["usn"].strip().upper()
+            if "name" in item and (item["name"] or "").strip():
+                student.name = item["name"].strip()
+            student.revision += 1
+            student.save(update_fields=["usn", "name", "revision"])
+
+    try:
+        mutate_register(
+            request.user,
+            register.pk,
+            action="save_preview_edits",
+            values={"register": reg_updates, "lessons": len(lesson_updates), "students": len(student_updates)},
+            change=apply_preview_changes,
+            expected_revision=register.revision,
+            request_id=uuid.uuid4(),
+        )
+        register.refresh_from_db()
+        download_url = None
+        if export_word:
+            through_date = parse_date(through_str) if through_str else min(max(timezone.localdate(), register.term_start), register.term_end)
+            exp_res = create_export(
+                request.user,
+                register.pk,
+                through=through_date,
+                draft=True,
+                expected_revision=register.revision,
+                request_id=uuid.uuid4(),
+            )
+            export_id = exp_res["data"]["export_id"]
+            download_url = reverse("export-download", args=[export_id])
+            messages.success(request, "Preview edits saved and Word booklet (.docx) generated!")
+        else:
+            messages.success(request, "Preview edits saved to register.")
+        return JsonResponse({"status": "ok", "download_url": download_url, "revision": register.revision})
     except DomainError as error:
         return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
     except Exception as e:

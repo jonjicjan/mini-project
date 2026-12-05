@@ -782,5 +782,55 @@ def test_any_day_attendance_launcher_and_direct_matrix_toggle(client, faculty, r
     assert payload3["percentage"] == 100.0
 
 
+def test_print_preview_inline_edit_and_save_export(client, faculty, register):
+    import json
+
+    client.force_login(faculty)
+    apply_paste(
+        faculty,
+        register.pk,
+        table="students",
+        rows=[{"usn": "1KS24AI002", "name": "Old Name", "eligible_from": date(2026, 9, 1)}],
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    register.refresh_from_db()
+    apply_paste(
+        faculty,
+        register.pk,
+        table="lessons",
+        rows=[{"original_number": 1, "topic": "Old Topic"}],
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    student = register.students.get(usn="1KS24AI002")
+    lesson = register.lessons.get(original_number=1)
+
+    url = reverse("preview-save-edits", args=[register.pk])
+    resp = client.post(
+        url,
+        data=json.dumps({
+            "register": {"subject_name": "Updated Subject"},
+            "lessons": [{"id": str(lesson.pk), "topic": "Updated Topic", "remarks": "Done"}],
+            "students": [{"id": str(student.pk), "usn": "1KS24AI002", "name": "New Name"}],
+            "export_word": True,
+        }),
+        content_type="application/json",
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert data["download_url"] is not None
+
+    register.refresh_from_db()
+    student.refresh_from_db()
+    lesson.refresh_from_db()
+    assert register.subject_name == "Updated Subject"
+    assert student.name == "New Name"
+    assert lesson.topic == "Updated Topic"
+    assert lesson.remarks == "Done"
+
+
+
 
 

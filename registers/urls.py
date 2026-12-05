@@ -28,6 +28,11 @@ urlpatterns = [
         workviews.save_attendance_matrix,
         name="attendance-save-matrix",
     ),
+    path(
+        "registers/<uuid:register_id>/preview/save/",
+        workviews.save_preview_edits,
+        name="preview-save-edits",
+    ),
     path("exports/<uuid:export_id>/download/", workviews.download_export, name="export-download"),
     path("exports/<uuid:export_id>/preview/", workviews.export_preview, name="export-preview"),
     path("", views.register_list, name="register-list"),

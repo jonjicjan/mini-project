@@ -33,6 +33,7 @@ def prepare_booklet_preview(snapshot: dict) -> dict:
         for i in range(start_idx, start_idx + capacity):
             lesson = lessons[i] if i < len(lessons) else {}
             page_rows.append({
+                "id": lesson.get("id", ""),
                 "number": i + 1,
                 "topic": lesson.get("topic", ""),
                 "planned_date": lesson.get("planned_date", ""),
@@ -92,6 +93,7 @@ def prepare_booklet_preview(snapshot: dict) -> dict:
                     display_vals = []
 
                 student_rows.append({
+                    "id": st_id,
                     "serial": st["serial"],
                     "usn": st["usn"],
                     "name": st["name"],

@@ -19,6 +19,17 @@
       </form>
     </div>
     <div class="toolbar-right">
+      {% if not register.archived_at %}
+      <button type="button" id="preview-edit-toggle" class="button secondary">
+        <span>✏️</span> Edit Preview
+      </button>
+      <button type="button" id="preview-save-btn" class="button primary" style="display: none;">
+        <span>💾</span> Save Changes
+      </button>
+      <button type="button" id="preview-save-export-btn" class="button primary" style="display: none; background: #0f766e; border-color: #0f766e;">
+        <span>📥</span> Save &amp; Export Word
+      </button>
+      {% endif %}
       <button type="button" class="button secondary" onclick="window.print()">
         <span style="font-size: 16px;">🖨️</span> Print / Save to PDF
       </button>
@@ -97,9 +108,9 @@
               <div class="band-title">LESSON PLAN AND EXECUTION</div>
               {% if page.is_first %}
               <div class="band-details">
-                <div>Branch: <strong>{{ preview_data.register.branch }}</strong> &nbsp;|&nbsp; Sem: <strong>{{ preview_data.register.semester }}</strong> &nbsp;|&nbsp; Sec: <strong>{{ preview_data.register.section }}</strong></div>
-                <div>Subject: <strong>{{ preview_data.register.subject_name }}</strong> ({{ preview_data.register.subject_code }})</div>
-                <div>Faculty: <strong>{{ preview_data.register.faculty_name }}</strong></div>
+                <div>Branch: <strong class="preview-editable" data-edit-reg="branch">{{ preview_data.register.branch }}</strong> &nbsp;|&nbsp; Sem: <strong class="preview-editable" data-edit-reg="semester">{{ preview_data.register.semester }}</strong> &nbsp;|&nbsp; Sec: <strong class="preview-editable" data-edit-reg="section">{{ preview_data.register.section }}</strong></div>
+                <div>Subject: <strong class="preview-editable" data-edit-reg="subject_name">{{ preview_data.register.subject_name }}</strong> (<span class="preview-editable" data-edit-reg="subject_code">{{ preview_data.register.subject_code }}</span>)</div>
+                <div>Faculty: <strong class="preview-editable" data-edit-reg="faculty_name">{{ preview_data.register.faculty_name }}</strong></div>
               </div>
               {% endif %}
             </div>
@@ -118,10 +129,10 @@
                 {% for row in page.rows %}
                 <tr>
                   <td style="text-align: center; font-weight: bold;">{{ row.number }}</td>
-                  <td style="text-align: left;">{{ row.topic }}</td>
+                  <td style="text-align: left;" class="{% if row.id %}preview-editable{% endif %}" {% if row.id %}data-edit-lesson-id="{{ row.id }}" data-edit-lesson-field="topic"{% endif %}>{{ row.topic }}</td>
                   <td style="text-align: center;">{{ row.planned_date }}</td>
                   <td style="text-align: center;">{{ row.execution_date }}</td>
-                  <td style="text-align: left;">{{ row.remarks }}</td>
+                  <td style="text-align: left;" class="{% if row.id %}preview-editable{% endif %}" {% if row.id %}data-edit-lesson-id="{{ row.id }}" data-edit-lesson-field="remarks"{% endif %}>{{ row.remarks }}</td>
                 </tr>
                 {% endfor %}
               </tbody>
@@ -209,8 +220,8 @@
                   <tr>
                     {% if page.kind == 'roster' %}
                     <td style="text-align: center; font-weight: 600;">{{ srow.serial }}</td>
-                    <td class="usn-cell">{{ srow.usn }}</td>
-                    <td class="name-cell">{{ srow.name }}</td>
+                    <td class="usn-cell {% if srow.id %}preview-editable{% endif %}" {% if srow.id %}data-edit-student-id="{{ srow.id }}" data-edit-student-field="usn"{% endif %}>{{ srow.usn }}</td>
+                    <td class="name-cell {% if srow.id %}preview-editable{% endif %}" {% if srow.id %}data-edit-student-id="{{ srow.id }}" data-edit-student-field="name"{% endif %}>{{ srow.name }}</td>
                     {% endif %}
 
                     {% for c in srow.cells %}
@@ -318,3 +329,125 @@
     {% endfor %}
   </div>
 </div>
+
+<style>
+  .preview-edit-active .preview-editable {
+    outline: 1.5px dashed #3b82f6;
+    outline-offset: -1px;
+    background: rgba(239, 246, 255, 0.55);
+    cursor: text;
+    border-radius: 2px;
+  }
+  .preview-edit-active .preview-editable:focus {
+    outline: 2px solid #2563eb;
+    background: #fff;
+  }
+  .preview-editable.preview-dirty {
+    background: #fef3c7 !important;
+    outline-color: #d97706 !important;
+  }
+</style>
+
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  var toggleBtn = document.getElementById("preview-edit-toggle");
+  var saveBtn = document.getElementById("preview-save-btn");
+  var saveExportBtn = document.getElementById("preview-save-export-btn");
+  var viewport = document.querySelector(".booklet-viewport");
+  if (!toggleBtn || !viewport) return;
+
+  var editMode = false;
+  var saveUrl = "{% url 'preview-save-edits' register.pk %}";
+  var editables = Array.prototype.slice.call(document.querySelectorAll(".preview-editable"));
+
+  function getCookie(name) {
+    var v = document.cookie.match("(^|;) ?" + name + "=([^;]*)(;|$)");
+    return v ? v[2] : "";
+  }
+
+  editables.forEach(function(el) {
+    el.dataset.origText = el.textContent.trim();
+    el.addEventListener("input", function() {
+      el.classList.toggle("preview-dirty", el.textContent.trim() !== el.dataset.origText);
+    });
+  });
+
+  toggleBtn.addEventListener("click", function() {
+    editMode = !editMode;
+    viewport.classList.toggle("preview-edit-active", editMode);
+    editables.forEach(function(el) {
+      el.contentEditable = editMode ? "true" : "false";
+    });
+    toggleBtn.innerHTML = editMode ? "<span>✖️</span> Cancel Edit" : "<span>✏️</span> Edit Preview";
+    if (saveBtn) saveBtn.style.display = editMode ? "inline-flex" : "none";
+    if (saveExportBtn) saveExportBtn.style.display = editMode ? "inline-flex" : "none";
+  });
+
+  async function savePreview(exportWord) {
+    var regUpdates = {};
+    var lessonMap = {};
+    var studentMap = {};
+
+    editables.forEach(function(el) {
+      var cur = el.textContent.trim();
+      if (cur === el.dataset.origText) return;
+
+      if (el.dataset.editReg) {
+        regUpdates[el.dataset.editReg] = cur;
+      } else if (el.dataset.editLessonId) {
+        var lid = el.dataset.editLessonId;
+        lessonMap[lid] = lessonMap[lid] || { id: lid };
+        lessonMap[lid][el.dataset.editLessonField] = cur;
+      } else if (el.dataset.editStudentId) {
+        var sid = el.dataset.editStudentId;
+        studentMap[sid] = studentMap[sid] || { id: sid };
+        studentMap[sid][el.dataset.editStudentField] = cur;
+      }
+    });
+
+    [saveBtn, saveExportBtn].forEach(function(b) {
+      if (b) b.disabled = true;
+    });
+
+    var csrfInput = document.querySelector("input[name='csrfmiddlewaretoken']");
+    var csrfToken = csrfInput ? csrfInput.value : getCookie("csrftoken");
+    var throughInput = document.getElementById("preview-through");
+
+    try {
+      var resp = await fetch(saveUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrfToken
+        },
+        body: JSON.stringify({
+          register: regUpdates,
+          lessons: Object.values(lessonMap),
+          students: Object.values(studentMap),
+          export_word: exportWord,
+          through: throughInput ? throughInput.value : ""
+        })
+      });
+      var data = await resp.json();
+      if (!resp.ok || data.status !== "ok") {
+        if (data.login_url) { window.location.href = data.login_url; return; }
+        alert(data.message || "Could not save preview edits.");
+        [saveBtn, saveExportBtn].forEach(function(b) { if (b) b.disabled = false; });
+        return;
+      }
+      if (exportWord && data.download_url) {
+        window.location.href = data.download_url;
+        setTimeout(function() { window.location.reload(); }, 800);
+      } else {
+        window.location.reload();
+      }
+    } catch (err) {
+      alert("Network error saving preview: " + err.message);
+      [saveBtn, saveExportBtn].forEach(function(b) { if (b) b.disabled = false; });
+    }
+  }
+
+  if (saveBtn) saveBtn.addEventListener("click", function() { savePreview(false); });
+  if (saveExportBtn) saveExportBtn.addEventListener("click", function() { savePreview(true); });
+});
+</script>
