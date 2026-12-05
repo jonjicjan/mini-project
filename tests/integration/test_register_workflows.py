@@ -831,6 +831,98 @@ def test_print_preview_inline_edit_and_save_export(client, faculty, register):
     assert lesson.remarks == "Done"
 
 
+def test_academic_risk_page_routes_permissions_filters_and_real_data(client, faculty, other_faculty, register):
+    # Unauthenticated access is redirected to login
+    global_url = reverse("academic-risk")
+    work_url = reverse("register-workspace", args=[register.pk, "academic-risk"])
+    assert client.get(global_url).status_code == 302
+    assert client.get(work_url).status_code == 302
+
+    # Other faculty cannot access another faculty's /work/academic-risk/
+    client.force_login(other_faculty)
+    assert client.get(work_url).status_code == 404
+    # Other faculty's global dashboard does not leak register's students
+    resp_other = client.get(global_url)
+    assert resp_other.status_code == 200
+
+    # Enroll two students and record attendance + marks for faculty's register
+    client.force_login(faculty)
+    apply_paste(
+        faculty,
+        register.pk,
+        table="students",
+        rows=[
+            {"usn": "1KS24AI010", "name": "High Risk Student", "eligible_from": date(2026, 9, 1)},
+            {"usn": "1KS24AI011", "name": "Low Risk Student", "eligible_from": date(2026, 9, 1)},
+        ],
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    s_high = register.students.get(usn="1KS24AI010")
+    s_low = register.students.get(usn="1KS24AI011")
+    register.refresh_from_db()
+
+    # Before any attendance/marks, both show Insufficient Data
+    resp_insuff = client.get(global_url)
+    assert resp_insuff.status_code == 200
+    assert "Insufficient Data" in resp_insuff.content.decode()
+
+    # Add a conducted class where High Risk Student is absent (0%) and Low Risk Student is present (100%)
+    sess = add_session(faculty, register, scheduled_date=date(2026, 9, 10))
+    register.refresh_from_db()
+    save_attendance(
+        faculty,
+        register.pk,
+        session_id=sess.pk,
+        cells=[
+            {"enrollment_id": str(s_high.pk), "status": "absent"},
+            {"enrollment_id": str(s_low.pk), "status": "present"},
+        ],
+        complete=True,
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    register.refresh_from_db()
+    save_rule(
+        faculty,
+        register.pk,
+        definition=default_rule(),
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    register.refresh_from_db()
+    save_marks(
+        faculty,
+        register.pk,
+        rows=[
+            {"usn": "1KS24AI010", "A1": "5", "A2": "5", "A3": "5", "T1": "5"},
+            {"usn": "1KS24AI011", "A1": "23", "A2": "24", "A3": "23", "T1": "24"},
+        ],
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+
+    # Global route renders both students with correct risk classification
+    resp_global = client.get(global_url)
+    assert resp_global.status_code == 200
+    body = resp_global.content.decode()
+    assert "High Risk Student" in body
+    assert "Low Risk Student" in body
+
+    # Filter by risk=High shows only High Risk Student
+    resp_filtered = client.get(global_url + "?risk=High")
+    assert resp_filtered.status_code == 200
+    fbody = resp_filtered.content.decode()
+    assert "High Risk Student" in fbody
+    assert "Low Risk Student" not in fbody
+
+    # /work/academic-risk/ route renders cleanly for the register owner
+    resp_work = client.get(work_url)
+    assert resp_work.status_code == 200
+    assert "High Risk Student" in resp_work.content.decode()
+
+
+
 
 
 

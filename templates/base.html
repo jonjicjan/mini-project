@@ -33,7 +33,7 @@
   <div class="nav-section">
     <p class="nav-label">WORKSPACE</p>
     <nav aria-label="Main navigation">
-      <a href="{% url 'register-list' %}" class="nav-item" {% if '/admin/' not in request.path %}aria-current="page"{% endif %}>
+      <a href="{% url 'register-list' %}" class="nav-item" {% if '/admin/' not in request.path and '/analytics/' not in request.path %}aria-current="page"{% endif %}>
         <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect width="18" height="18" x="3" y="3" rx="2"></rect>
           <path d="M3 9h18"></path>
@@ -53,6 +53,20 @@
         <span>Faculty accounts</span>
       </a>
       {% endif %}
+    </nav>
+  </div>
+
+  <div class="nav-section">
+    <p class="nav-label">ACADEMIC INTELLIGENCE</p>
+    <nav aria-label="Academic Intelligence">
+      <a href="{% url 'academic-risk' %}" class="nav-item" {% if '/analytics/academic-risk' in request.path %}aria-current="page"{% endif %}>
+        <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20V10"></path>
+          <path d="M18 20V4"></path>
+          <path d="M6 20v-4"></path>
+        </svg>
+        <span>Student Academic Risk</span>
+      </a>
     </nav>
   </div>
 

@@ -68,6 +68,7 @@ TABS = [
     ("marks", "Marks"),
     ("exports", "Word exports"),
     ("preview", "Print preview"),
+    ("academic-risk", "Academic risk"),
 ]
 EDITORS = {
     "students": (StudentForm, Enrollment),
@@ -651,7 +652,63 @@ def workspace(request, register_id, tab):
 
         context["active_download_url"] = active_download_url
         context["preview_data"] = prepare_booklet_preview(snapshot)
+    elif tab == "academic-risk":
+        from .risk_analytics import build_academic_risk_report
+
+        risk_cat = request.GET.get("risk", "").strip()
+        q = request.GET.get("q", "").strip()
+        report = build_academic_risk_report(
+            request.user,
+            register_id=str(register.pk),
+            risk_category=risk_cat,
+            query=q,
+        )
+        context["risk_report"] = report
+        context["risk_records_json"] = json.dumps(report["records"])
+        context["selected_risk"] = risk_cat
+        context["search_query"] = q
+        context["is_workspace_tab"] = True
     return render(request, "registers/workspace.html", context, status=status)
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET"])
+def academic_risk_dashboard(request):
+    """Global Student Academic Risk Prediction dashboard across faculty-owned registers."""
+    from .risk_analytics import build_academic_risk_report
+
+    dept = request.GET.get("department", "").strip()
+    sem = request.GET.get("semester", "").strip()
+    sec = request.GET.get("section", "").strip()
+    subj = request.GET.get("subject", "").strip()
+    risk_cat = request.GET.get("risk", "").strip()
+    q = request.GET.get("q", "").strip()
+
+    report = build_academic_risk_report(
+        request.user,
+        department=dept,
+        semester=sem,
+        section=sec,
+        subject=subj,
+        risk_category=risk_cat,
+        query=q,
+    )
+    return render(
+        request,
+        "registers/academic_risk.html",
+        {
+            "risk_report": report,
+            "risk_records_json": json.dumps(report["records"]),
+            "selected_department": dept,
+            "selected_semester": sem,
+            "selected_section": sec,
+            "selected_subject": subj,
+            "selected_risk": risk_cat,
+            "search_query": q,
+            "is_workspace_tab": False,
+        },
+    )
 
 
 @login_required

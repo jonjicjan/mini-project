@@ -1,0 +1,554 @@
+<div class="risk-dashboard" data-total="{{ risk_report.counts.total }}" data-high="{{ risk_report.counts.high }}" data-medium="{{ risk_report.counts.medium }}" data-low="{{ risk_report.counts.low }}" data-insufficient="{{ risk_report.counts.insufficient }}">
+  <!-- Model Transparency Banner -->
+  <div class="notice" style="margin-bottom: 18px; background: {% if risk_report.is_ml_model %}var(--success-bg){% else %}var(--info-bg){% endif %}; border-color: {% if risk_report.is_ml_model %}var(--success-border){% else %}var(--info-border){% endif %}; color: {% if risk_report.is_ml_model %}var(--success-text){% else %}var(--info-text){% endif %};">
+    <div class="notice-icon">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+    </div>
+    <div class="notice-body">
+      <strong>Evaluation Engine:</strong> {{ risk_report.model_name }}.
+      {% if not risk_report.is_ml_model %}
+      <span style="opacity: 0.9;">Uses live attendance and CIE thresholds; plug in a validated scikit-learn <code>academic_risk.joblib</code> model in <code>var/models/</code> to enable ML scoring.</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not risk_report.has_registers %}
+  <section class="panel spaced" style="text-align: center; padding: 48px 24px;">
+    <h2>No Active Registers Found</h2>
+    <p class="muted" style="max-width: 480px; margin: 8px auto 18px;">Create a course register and enroll students with attendance or marks to view academic risk analytics.</p>
+    <a href="{% url 'register-create' %}" class="button primary">Create Register</a>
+  </section>
+  {% else %}
+
+  <!-- A. Overview Cards -->
+  <div class="risk-kpi-grid">
+    <div class="risk-kpi-card">
+      <span class="risk-kpi-label">Total Students Analysed</span>
+      <strong class="risk-kpi-value">{{ risk_report.counts.total }}</strong>
+      <span class="risk-kpi-sub">Active enrolled students</span>
+    </div>
+    <div class="risk-kpi-card kpi-high">
+      <span class="risk-kpi-label">High-Risk Students</span>
+      <strong class="risk-kpi-value">{{ risk_report.counts.high }}</strong>
+      <span class="risk-kpi-sub">Immediate attention needed</span>
+    </div>
+    <div class="risk-kpi-card kpi-medium">
+      <span class="risk-kpi-label">Medium-Risk Students</span>
+      <strong class="risk-kpi-value">{{ risk_report.counts.medium }}</strong>
+      <span class="risk-kpi-sub">Monitor &amp; follow up</span>
+    </div>
+    <div class="risk-kpi-card kpi-low">
+      <span class="risk-kpi-label">Low-Risk Students</span>
+      <strong class="risk-kpi-value">{{ risk_report.counts.low }}</strong>
+      <span class="risk-kpi-sub">On track</span>
+    </div>
+  </div>
+
+  <!-- B. Academic Risk Distribution & D. Filters -->
+  <div class="risk-analytics-row">
+    <section class="panel risk-chart-panel">
+      <div class="panel-heading">
+        <h2>Academic Risk Distribution</h2>
+        <p class="muted">Live breakdown across analysed students.</p>
+      </div>
+      <div class="risk-chart-wrap">
+        <svg id="risk-doughnut-svg" viewBox="0 0 160 160" width="160" height="160" aria-label="Academic risk distribution chart" role="img">
+          <circle cx="80" cy="80" r="58" fill="none" stroke="#e2e8f0" stroke-width="22"></circle>
+          <g id="risk-doughnut-segments" transform="rotate(-90 80 80)"></g>
+          <text x="80" y="76" text-anchor="middle" font-size="22" font-weight="800" fill="var(--text-primary)">{{ risk_report.counts.total }}</text>
+          <text x="80" y="94" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-muted)">STUDENTS</text>
+        </svg>
+        <ul class="risk-legend">
+          <li><span class="legend-dot dot-high"></span> High Risk <strong>{{ risk_report.counts.high }}</strong></li>
+          <li><span class="legend-dot dot-medium"></span> Medium Risk <strong>{{ risk_report.counts.medium }}</strong></li>
+          <li><span class="legend-dot dot-low"></span> Low Risk <strong>{{ risk_report.counts.low }}</strong></li>
+          {% if risk_report.counts.insufficient %}
+          <li><span class="legend-dot dot-insuff"></span> Insufficient Data <strong>{{ risk_report.counts.insufficient }}</strong></li>
+          {% endif %}
+        </ul>
+      </div>
+    </section>
+
+    <section class="panel risk-filter-panel">
+      <div class="panel-heading">
+        <h2>Filter Students</h2>
+        <p class="muted">Filter by course attributes, risk category, or search by USN / name.</p>
+      </div>
+      <form method="get" class="risk-filter-form">
+        {% if not is_workspace_tab %}
+        <div class="risk-filter-grid">
+          <div>
+            <label for="f-dept">Department</label>
+            <select id="f-dept" name="department">
+              <option value="">All Departments</option>
+              {% for d in risk_report.filter_options.departments %}
+              <option value="{{ d }}" {% if selected_department == d %}selected{% endif %}>{{ d }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="f-sem">Semester</label>
+            <select id="f-sem" name="semester">
+              <option value="">All Semesters</option>
+              {% for s in risk_report.filter_options.semesters %}
+              <option value="{{ s }}" {% if selected_semester == s %}selected{% endif %}>{{ s }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="f-sec">Section</label>
+            <select id="f-sec" name="section">
+              <option value="">All Sections</option>
+              {% for sec in risk_report.filter_options.sections %}
+              <option value="{{ sec }}" {% if selected_section == sec %}selected{% endif %}>{{ sec }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="f-subj">Subject</label>
+            <select id="f-subj" name="subject">
+              <option value="">All Subjects</option>
+              {% for subj in risk_report.filter_options.subjects %}
+              <option value="{{ subj }}" {% if selected_subject == subj %}selected{% endif %}>{{ subj }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        {% endif %}
+        <div class="risk-filter-grid" style="margin-top: 10px;">
+          <div>
+            <label for="f-risk">Risk Category</label>
+            <select id="f-risk" name="risk">
+              <option value="">All Risk Levels</option>
+              <option value="High" {% if selected_risk == 'High' %}selected{% endif %}>High Risk</option>
+              <option value="Medium" {% if selected_risk == 'Medium' %}selected{% endif %}>Medium Risk</option>
+              <option value="Low" {% if selected_risk == 'Low' %}selected{% endif %}>Low Risk</option>
+              <option value="Insufficient Data" {% if selected_risk == 'Insufficient Data' %}selected{% endif %}>Insufficient Data</option>
+            </select>
+          </div>
+          <div>
+            <label for="f-q">Search USN / Name</label>
+            <input id="f-q" type="search" name="q" value="{{ search_query }}" placeholder="Search student...">
+          </div>
+        </div>
+        <div style="display: flex; gap: 10px; margin-top: 14px;">
+          <button type="submit" class="button primary">Apply Filters</button>
+          <a href="{{ request.path }}" class="button secondary">Reset</a>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- C. Student Risk Table -->
+  <section class="panel spaced">
+    <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+      <div>
+        <h2>Student Risk Analysis</h2>
+        <p class="muted">Click <strong>View Details</strong> on any student to inspect attendance history, CIE trends, contributing factors, and interventions.</p>
+      </div>
+      <span class="badge">{{ risk_report.records|length }} Students</span>
+    </div>
+
+    <div class="table-scroll">
+      <table class="risk-table">
+        <thead>
+          <tr>
+            <th scope="col">USN</th>
+            <th scope="col">Student Name</th>
+            {% if not is_workspace_tab %}
+            <th scope="col">Subject / Sec</th>
+            {% endif %}
+            <th scope="col">Attendance %</th>
+            <th scope="col">Assignment Avg</th>
+            <th scope="col">CIE Avg / Score</th>
+            <th scope="col">Predicted Risk Level</th>
+            <th scope="col" style="text-align: right;">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in risk_report.records %}
+          <tr>
+            <td><code class="code-pill">{{ r.usn }}</code></td>
+            <td><strong>{{ r.name }}</strong></td>
+            {% if not is_workspace_tab %}
+            <td>
+              <span style="font-weight: 600;">{{ r.subject_code }}</span>
+              <br><small class="muted">{{ r.department }} · Sem {{ r.semester }} ({{ r.section }})</small>
+            </td>
+            {% endif %}
+            <td>
+              {% if r.attendance_pct is not None %}
+              <span class="percentage-pill {% if r.attendance_pct < 75 %}percentage-low{% elif r.attendance_pct >= 85 %}percentage-high{% endif %}">
+                {{ r.attendance_pct|floatformat:1 }}%
+              </span>
+              <small class="muted">({{ r.attended_classes }}/{{ r.eligible_classes }})</small>
+              {% else %}
+              <span class="muted">No classes yet</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.assignment_pct is not None %}
+              <strong>{{ r.assignment_pct|floatformat:1 }}%</strong>
+              {% else %}
+              <span class="muted">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.cie_score is not None %}
+              <strong>{{ r.cie_score }}</strong> / {{ r.final_max|floatformat:0 }}
+              <small class="muted">({{ r.cie_pct }}%)</small>
+              {% else %}
+              <span class="muted">—</span>
+              {% endif %}
+            </td>
+            <td>
+              <span class="risk-badge risk-{{ r.risk_level|slugify }}">
+                {{ r.risk_level }}
+                {% if r.risk_probability is not None %}({{ r.risk_probability|floatformat:0 }}%){% endif %}
+              </span>
+            </td>
+            <td style="text-align: right;">
+              <button type="button" class="button secondary small view-risk-details-btn" data-record-id="{{ r.id }}">
+                View Details
+              </button>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="8" class="muted" style="text-align: center; padding: 32px;">
+              No students match the selected filters, or no students are enrolled yet.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- E. Individual Student Details Slide-Over Drawer -->
+  <div id="risk-detail-overlay" class="risk-drawer-overlay" hidden aria-hidden="true">
+    <aside class="risk-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-student-name">
+      <div class="risk-drawer-header">
+        <div>
+          <span id="drawer-student-usn" class="code-pill"></span>
+          <h2 id="drawer-student-name" style="margin: 4px 0 2px;"></h2>
+          <p id="drawer-student-meta" class="muted" style="margin: 0; font-size: 13px;"></p>
+        </div>
+        <button type="button" id="risk-drawer-close" class="button secondary small" aria-label="Close details">✕ Close</button>
+      </div>
+
+      <div class="risk-drawer-body">
+        <!-- Risk Summary -->
+        <div class="drawer-section">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <strong>Predicted Academic Risk</strong>
+            <span id="drawer-risk-badge" class="risk-badge"></span>
+          </div>
+          <div class="risk-prob-bar-bg">
+            <div id="drawer-risk-bar" class="risk-prob-bar-fill"></div>
+          </div>
+          <small id="drawer-risk-prob-label" class="muted"></small>
+        </div>
+
+        <!-- Contributing Factors -->
+        <div class="drawer-section">
+          <h3>Contributing Risk Factors</h3>
+          <ul id="drawer-factors" class="drawer-list"></ul>
+        </div>
+
+        <!-- Suggested Faculty Interventions -->
+        <div class="drawer-section">
+          <h3>Suggested Faculty Interventions</h3>
+          <ul id="drawer-interventions" class="drawer-list"></ul>
+        </div>
+
+        <!-- CIE Performance & Trend -->
+        <div class="drawer-section">
+          <h3>CIE Performance &amp; Trend</h3>
+          <div id="drawer-cie-bars" class="drawer-cie-grid"></div>
+        </div>
+
+        <!-- Attendance History -->
+        <div class="drawer-section">
+          <h3>Recent Attendance History</h3>
+          <div id="drawer-att-history" class="drawer-att-strip"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+  {% endif %}
+</div>
+
+<script id="risk-records-data" type="application/json">{{ risk_records_json|safe }}</script>
+
+<style>
+  .risk-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .risk-kpi-card {
+    background: var(--surface-card, #fff);
+    border: 1px solid var(--border-light, #e4ebe2);
+    border-radius: var(--radius-md, 10px);
+    padding: 16px 18px;
+    box-shadow: var(--shadow-xs);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .risk-kpi-label { font-size: 12px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .risk-kpi-value { font-size: 28px; font-weight: 800; color: var(--text-primary); line-height: 1.1; }
+  .risk-kpi-sub { font-size: 12px; color: var(--text-muted); }
+  .kpi-high { border-left: 4px solid #dc2626; }
+  .kpi-high .risk-kpi-value { color: #b91c1c; }
+  .kpi-medium { border-left: 4px solid #d97706; }
+  .kpi-medium .risk-kpi-value { color: #b45309; }
+  .kpi-low { border-left: 4px solid #16a34a; }
+  .kpi-low .risk-kpi-value { color: #15803d; }
+
+  .risk-analytics-row {
+    display: grid;
+    grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.6fr);
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  @media (max-width: 900px) {
+    .risk-analytics-row { grid-template-columns: 1fr; }
+  }
+  .risk-chart-wrap {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    flex-wrap: wrap;
+    padding-top: 6px;
+  }
+  .risk-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+  .risk-legend li { display: flex; align-items: center; gap: 8px; }
+  .risk-legend strong { margin-left: auto; padding-left: 14px; font-family: var(--font-mono); }
+  .legend-dot { width: 12px; height: 12px; border-radius: 999px; display: inline-block; }
+  .dot-high { background: #dc2626; }
+  .dot-medium { background: #f59e0b; }
+  .dot-low { background: #16a34a; }
+  .dot-insuff { background: #94a3b8; }
+
+  .risk-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+  }
+  .risk-filter-form label { display: block; font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 4px; }
+  .risk-filter-form select, .risk-filter-form input { width: 100%; }
+
+  .risk-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .risk-high { background: #fee2e2; color: #991b1b; }
+  .risk-medium { background: #fef3c7; color: #92400e; }
+  .risk-low { background: #dcfce7; color: #166534; }
+  .risk-insufficient-data { background: #f1f5f9; color: #475569; }
+
+  .risk-drawer-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 35, 27, 0.45);
+    z-index: 900;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .risk-drawer-overlay[hidden] { display: none; }
+  .risk-drawer {
+    width: min(520px, 96vw);
+    background: #fff;
+    height: 100%;
+    overflow-y: auto;
+    padding: 22px;
+    box-shadow: var(--shadow-xl);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .risk-drawer-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-light);
+  }
+  .drawer-section {
+    padding: 12px 14px;
+    background: #f8fafc;
+    border: 1px solid var(--border-light);
+    border-radius: 10px;
+    margin-bottom: 12px;
+  }
+  .drawer-section h3 { margin: 0 0 8px; font-size: 14px; }
+  .drawer-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.55; }
+  .risk-prob-bar-bg { height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-bottom: 6px; }
+  .risk-prob-bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+
+  .drawer-cie-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+    align-items: end;
+    text-align: center;
+  }
+  .cie-col-item { background: #fff; border: 1px solid var(--border-light); border-radius: 8px; padding: 8px 4px; }
+  .cie-col-bar-wrap { height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px; }
+  .cie-col-bar { width: 18px; background: var(--emerald-600, #2c654e); border-radius: 4px 4px 0 0; min-height: 3px; }
+  .cie-col-val { font-size: 12px; font-weight: 700; display: block; }
+  .cie-col-key { font-size: 11px; color: var(--text-muted); }
+
+  .drawer-att-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+  .att-chip {
+    font-size: 11px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-light);
+    background: #fff;
+  }
+  .att-chip-present { border-color: #86efac; background: #f0fdf4; color: #166534; }
+  .att-chip-absent { border-color: #fca5a5; background: #fef2f2; color: #991b1b; font-weight: 700; }
+</style>
+
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  // 1. Render SVG Doughnut Chart
+  var dash = document.querySelector(".risk-dashboard");
+  var segGroup = document.getElementById("risk-doughnut-segments");
+  if (dash && segGroup) {
+    var counts = [
+      { val: parseInt(dash.dataset.high || "0", 10), color: "#dc2626" },
+      { val: parseInt(dash.dataset.medium || "0", 10), color: "#f59e0b" },
+      { val: parseInt(dash.dataset.low || "0", 10), color: "#16a34a" },
+      { val: parseInt(dash.dataset.insufficient || "0", 10), color: "#94a3b8" }
+    ];
+    var total = counts.reduce(function(s, c) { return s + c.val; }, 0);
+    if (total > 0) {
+      var r = 58;
+      var circ = 2 * Math.PI * r;
+      var offset = 0;
+      counts.forEach(function(c) {
+        if (c.val <= 0) return;
+        var len = (c.val / total) * circ;
+        var circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        circle.setAttribute("cx", "80");
+        circle.setAttribute("cy", "80");
+        circle.setAttribute("r", String(r));
+        circle.setAttribute("fill", "none");
+        circle.setAttribute("stroke", c.color);
+        circle.setAttribute("stroke-width", "22");
+        circle.setAttribute("stroke-dasharray", len + " " + circ);
+        circle.setAttribute("stroke-dashoffset", String(-offset));
+        segGroup.appendChild(circle);
+        offset += len;
+      });
+    }
+  }
+
+  // 2. Student Details Drawer
+  var dataEl = document.getElementById("risk-records-data");
+  var records = dataEl ? JSON.parse(dataEl.textContent || "[]") : [];
+  var byId = {};
+  records.forEach(function(r) { byId[r.id] = r; });
+
+  var overlay = document.getElementById("risk-detail-overlay");
+  var closeBtn = document.getElementById("risk-drawer-close");
+
+  function openDrawer(rec) {
+    if (!rec || !overlay) return;
+    document.getElementById("drawer-student-usn").textContent = rec.usn;
+    document.getElementById("drawer-student-name").textContent = rec.name;
+    document.getElementById("drawer-student-meta").textContent =
+      rec.department + " · Sem " + rec.semester + " (Sec " + rec.section + ") · " + rec.subject_code + " (" + rec.subject_name + ")";
+
+    var badge = document.getElementById("drawer-risk-badge");
+    badge.textContent = rec.risk_level;
+    badge.className = "risk-badge risk-" + rec.risk_level.toLowerCase().replace(/\s+/g, "-");
+
+    var bar = document.getElementById("drawer-risk-bar");
+    var probLabel = document.getElementById("drawer-risk-prob-label");
+    if (rec.risk_probability !== null && rec.risk_probability !== undefined) {
+      bar.style.width = rec.risk_probability + "%";
+      bar.style.background = rec.risk_level === "High" ? "#dc2626" : (rec.risk_level === "Medium" ? "#f59e0b" : "#16a34a");
+      probLabel.textContent = "Estimated risk score: " + rec.risk_probability.toFixed(1) + "%";
+    } else {
+      bar.style.width = "0%";
+      probLabel.textContent = "Insufficient historical data to compute risk score.";
+    }
+
+    var factorsEl = document.getElementById("drawer-factors");
+    factorsEl.innerHTML = "";
+    (rec.factors || []).forEach(function(f) {
+      var li = document.createElement("li");
+      li.textContent = f;
+      factorsEl.appendChild(li);
+    });
+
+    var intervEl = document.getElementById("drawer-interventions");
+    intervEl.innerHTML = "";
+    (rec.interventions || []).forEach(function(iv) {
+      var li = document.createElement("li");
+      li.textContent = iv;
+      intervEl.appendChild(li);
+    });
+
+    var cieEl = document.getElementById("drawer-cie-bars");
+    cieEl.innerHTML = "";
+    (rec.cie_breakdown || []).forEach(function(item) {
+      var pct = item.pct !== null && item.pct !== undefined ? Math.max(5, Math.min(100, item.pct)) : 0;
+      var col = document.createElement("div");
+      col.className = "cie-col-item";
+      col.innerHTML =
+        '<div class="cie-col-bar-wrap"><div class="cie-col-bar" style="height:' + (pct * 0.5) + 'px;"></div></div>' +
+        '<span class="cie-col-val">' + item.value + '</span>' +
+        '<span class="cie-col-key">' + item.key + ' /' + item.max + '</span>';
+      cieEl.appendChild(col);
+    });
+
+    var attEl = document.getElementById("drawer-att-history");
+    attEl.innerHTML = "";
+    if (!rec.attendance_history || rec.attendance_history.length === 0) {
+      attEl.innerHTML = '<span class="muted" style="font-size:13px;">No conducted classes recorded yet.</span>';
+    } else {
+      rec.attendance_history.forEach(function(h) {
+        var chip = document.createElement("span");
+        chip.className = "att-chip " + (h.status === "Present" ? "att-chip-present" : (h.status === "Absent" ? "att-chip-absent" : ""));
+        chip.textContent = h.date + " " + h.period + ": " + h.status;
+        attEl.appendChild(chip);
+      });
+    }
+
+    overlay.hidden = false;
+    overlay.setAttribute("aria-hidden", "false");
+  }
+
+  function closeDrawer() {
+    if (!overlay) return;
+    overlay.hidden = true;
+    overlay.setAttribute("aria-hidden", "true");
+  }
+
+  document.querySelectorAll(".view-risk-details-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      openDrawer(byId[btn.dataset.recordId]);
+    });
+  });
+
+  if (closeBtn) closeBtn.addEventListener("click", closeDrawer);
+  if (overlay) {
+    overlay.addEventListener("click", function(e) {
+      if (e.target === overlay) closeDrawer();
+    });
+  }
+});
+</script>
