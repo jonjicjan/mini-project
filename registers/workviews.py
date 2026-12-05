@@ -633,25 +633,20 @@ def workspace(request, register_id, tab):
             active_download_url = reverse("export-download", args=[selected_export.pk])
             context["preview_through"] = selected_export.snapshot.get("export_date")
         else:
-            if not through:
-                latest = export_records.first()
-                if latest:
-                    selected_export = latest
-                    snapshot = latest.snapshot
-                    context["selected_export_id"] = str(latest.pk)
-                    active_download_url = reverse("export-download", args=[latest.pk])
-                    context["preview_through"] = latest.snapshot.get("export_date")
-                else:
-                    through = min(max(timezone.localdate(), register.term_start), register.term_end)
-                    snapshot = build_export_snapshot(request.user, register.pk, through=through, draft=True)
-                    context["selected_export_id"] = ""
-                    context["preview_through"] = through
+            latest = export_records.first()
+            if not through and not request.GET.get("live") and latest and latest.source_revision >= register.revision:
+                selected_export = latest
+                snapshot = latest.snapshot
+                context["selected_export_id"] = str(latest.pk)
+                active_download_url = reverse("export-download", args=[latest.pk])
+                context["preview_through"] = latest.snapshot.get("export_date")
             else:
+                if not through:
+                    through = min(max(timezone.localdate(), register.term_start), register.term_end)
                 snapshot = build_export_snapshot(request.user, register.pk, through=through, draft=True)
                 context["selected_export_id"] = ""
                 context["preview_through"] = through
-                latest = export_records.first()
-                if latest:
+                if latest and latest.source_revision >= register.revision:
                     active_download_url = reverse("export-download", args=[latest.pk])
 
         context["active_download_url"] = active_download_url
@@ -1019,9 +1014,16 @@ def save_preview_edits(request, register_id):
 
         for item in (student_updates or []):
             sid = item.get("id")
-            if not sid:
-                continue
-            student = r.students.filter(pk=sid).first()
+            student = r.students.filter(pk=sid).first() if sid else None
+            if not student and (item.get("usn") or "").strip() and (item.get("name") or "").strip():
+                next_serial = (r.students.order_by("-serial_number").values_list("serial_number", flat=True).first() or 0) + 1
+                student = Enrollment(
+                    register=r,
+                    usn=item["usn"].strip().upper(),
+                    name=item["name"].strip(),
+                    serial_number=next_serial,
+                    eligible_from=r.term_start,
+                )
             if not student:
                 continue
             if "usn" in item and (item["usn"] or "").strip():
@@ -1029,7 +1031,7 @@ def save_preview_edits(request, register_id):
             if "name" in item and (item["name"] or "").strip():
                 student.name = item["name"].strip()
             student.revision += 1
-            student.save(update_fields=["usn", "name", "revision"])
+            student.save()
 
     try:
         mutate_register(
@@ -1068,6 +1070,13 @@ def save_preview_edits(request, register_id):
                     expected_revision=register.revision,
                     request_id=uuid.uuid4(),
                 )
+                sess_obj = register.sessions.filter(pk=sid, status="planned").first()
+                if sess_obj and sess_obj.date <= timezone.localdate() and any(c["status"] in ("present", "absent") for c in cells):
+                    sess_obj.status = "conducted"
+                    sess_obj.actual_date = sess_obj.actual_date or sess_obj.scheduled_date
+                    sess_obj.fixed = True
+                    sess_obj.revision += 1
+                    sess_obj.save(update_fields=["status", "actual_date", "fixed", "revision"])
 
         # Apply assessment mark edits via save_marks
         if mark_updates:
@@ -1096,8 +1105,9 @@ def save_preview_edits(request, register_id):
             download_url = reverse("export-download", args=[export_id])
             messages.success(request, "Preview edits saved and Word booklet (.docx) generated!")
         else:
-            messages.success(request, "Preview edits saved to register.")
-        return JsonResponse({"status": "ok", "download_url": download_url, "revision": register.revision})
+            messages.success(request, "Preview edits saved to database and reflected across the register.")
+        redirect_url = reverse("register-workspace", args=[register.pk, "preview"]) + "?live=1"
+        return JsonResponse({"status": "ok", "download_url": download_url, "redirect_url": redirect_url, "revision": register.revision})
     except DomainError as error:
         return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
     except Exception as e:
@@ -1251,9 +1261,16 @@ def save_preview_edits(request, register_id):
 
         for item in (student_updates or []):
             sid = item.get("id")
-            if not sid:
-                continue
-            student = r.students.filter(pk=sid).first()
+            student = r.students.filter(pk=sid).first() if sid else None
+            if not student and (item.get("usn") or "").strip() and (item.get("name") or "").strip():
+                next_serial = (r.students.order_by("-serial_number").values_list("serial_number", flat=True).first() or 0) + 1
+                student = Enrollment(
+                    register=r,
+                    usn=item["usn"].strip().upper(),
+                    name=item["name"].strip(),
+                    serial_number=next_serial,
+                    eligible_from=r.term_start,
+                )
             if not student:
                 continue
             if "usn" in item and (item["usn"] or "").strip():
@@ -1261,7 +1278,7 @@ def save_preview_edits(request, register_id):
             if "name" in item and (item["name"] or "").strip():
                 student.name = item["name"].strip()
             student.revision += 1
-            student.save(update_fields=["usn", "name", "revision"])
+            student.save()
 
     try:
         mutate_register(
@@ -1300,6 +1317,13 @@ def save_preview_edits(request, register_id):
                     expected_revision=register.revision,
                     request_id=uuid.uuid4(),
                 )
+                sess_obj = register.sessions.filter(pk=sid, status="planned").first()
+                if sess_obj and sess_obj.date <= timezone.localdate() and any(c["status"] in ("present", "absent") for c in cells):
+                    sess_obj.status = "conducted"
+                    sess_obj.actual_date = sess_obj.actual_date or sess_obj.scheduled_date
+                    sess_obj.fixed = True
+                    sess_obj.revision += 1
+                    sess_obj.save(update_fields=["status", "actual_date", "fixed", "revision"])
 
         # Apply assessment mark edits via save_marks
         if mark_updates:
@@ -1328,8 +1352,9 @@ def save_preview_edits(request, register_id):
             download_url = reverse("export-download", args=[export_id])
             messages.success(request, "Preview edits saved and Word booklet (.docx) generated!")
         else:
-            messages.success(request, "Preview edits saved to register.")
-        return JsonResponse({"status": "ok", "download_url": download_url, "revision": register.revision})
+            messages.success(request, "Preview edits saved to database and reflected across the register.")
+        redirect_url = reverse("register-workspace", args=[register.pk, "preview"]) + "?live=1"
+        return JsonResponse({"status": "ok", "download_url": download_url, "redirect_url": redirect_url, "revision": register.revision})
     except DomainError as error:
         return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
     except Exception as e:

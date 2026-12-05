@@ -547,9 +547,9 @@ document.addEventListener("DOMContentLoaded", function() {
       }
       if (exportWord && data.download_url) {
         window.location.href = data.download_url;
-        setTimeout(function() { window.location.reload(); }, 800);
+        setTimeout(function() { window.location.href = data.redirect_url || window.location.pathname + "?live=1"; }, 800);
       } else {
-        window.location.reload();
+        window.location.href = data.redirect_url || window.location.pathname + "?live=1";
       }
     } catch (err) {
       alert("Network error saving preview: " + err.message);
