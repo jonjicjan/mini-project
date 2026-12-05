@@ -909,12 +909,12 @@ def test_academic_risk_page_routes_permissions_filters_and_real_data(client, fac
     assert "High Risk Student" in body
     assert "Low Risk Student" in body
 
-    # Filter by risk=High shows only High Risk Student
+    # Filter by risk=High shows only High Risk Student (1KS24AI010)
     resp_filtered = client.get(global_url + "?risk=High")
     assert resp_filtered.status_code == 200
     fbody = resp_filtered.content.decode()
-    assert "High Risk Student" in fbody
-    assert "Low Risk Student" not in fbody
+    assert "1KS24AI010" in fbody
+    assert "1KS24AI011" not in fbody
 
     # /work/academic-risk/ route renders cleanly for the register owner
     resp_work = client.get(work_url)

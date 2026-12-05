@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 
-{% block title %}Student Academic Risk · Academic Intelligence · Faculty Register{% endblock %}
+{% block title %}Academic Intelligence · Student Academic Risk · Faculty Register{% endblock %}
+{% block body_class %}academic-intel-body{% endblock %}
 
 {% block breadcrumb %}
 <span>Academic Intelligence</span>
@@ -9,13 +10,5 @@
 {% endblock %}
 
 {% block content %}
-<div class="page-heading">
-  <div>
-    <p class="eyebrow">ACADEMIC INTELLIGENCE</p>
-    <h1>Student Academic Risk<span class="title-dot">.</span></h1>
-    <p class="muted">Early-warning academic risk insights computed from live attendance and CIE performance across your registers.</p>
-  </div>
-</div>
-
 {% include 'registers/academic_risk_content.html' %}
 {% endblock %}

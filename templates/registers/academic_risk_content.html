@@ -1,112 +1,227 @@
-<div class="risk-dashboard" data-total="{{ risk_report.counts.total }}" data-high="{{ risk_report.counts.high }}" data-medium="{{ risk_report.counts.medium }}" data-low="{{ risk_report.counts.low }}" data-insufficient="{{ risk_report.counts.insufficient }}">
-  <!-- Model Transparency Banner -->
-  <div class="notice" style="margin-bottom: 18px; background: {% if risk_report.is_ml_model %}var(--success-bg){% else %}var(--info-bg){% endif %}; border-color: {% if risk_report.is_ml_model %}var(--success-border){% else %}var(--info-border){% endif %}; color: {% if risk_report.is_ml_model %}var(--success-text){% else %}var(--info-text){% endif %};">
-    <div class="notice-icon">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+<div class="ai-shell" id="ai-dashboard"
+     data-total="{{ risk_report.counts.total }}"
+     data-high="{{ risk_report.counts.high }}"
+     data-medium="{{ risk_report.counts.medium }}"
+     data-low="{{ risk_report.counts.low }}"
+     data-insufficient="{{ risk_report.counts.insufficient }}">
+
+  <!-- Subtle Decorative Glow -->
+  <div class="ai-ambient-glow" aria-hidden="true"></div>
+
+  <!-- 3. Dashboard Header -->
+  <header class="ai-header">
+    <div class="ai-header-left">
+      <div class="ai-eyebrow">
+        <span class="ai-live-dot"></span>
+        <span>ACADEMIC INTELLIGENCE</span>
+        <span class="ai-model-pill {% if risk_report.is_ml_model %}is-ml{% endif %}">
+          {% if risk_report.is_ml_model %}ML Model Active{% else %}Rule-Based Evaluator{% endif %}
+        </span>
+      </div>
+      <h1 class="ai-title">Academic Intelligence</h1>
+      <p class="ai-subtitle">Understand student performance and identify academic risks early.</p>
     </div>
-    <div class="notice-body">
-      <strong>Evaluation Engine:</strong> {{ risk_report.model_name }}.
-      {% if not risk_report.is_ml_model %}
-      <span style="opacity: 0.9;">Uses live attendance and CIE thresholds; plug in a validated scikit-learn <code>academic_risk.joblib</code> model in <code>var/models/</code> to enable ML scoring.</span>
+
+    <div class="ai-header-actions">
+      {% if not is_workspace_tab and risk_report.has_registers %}
+      <form method="get" class="ai-quick-selectors" id="ai-header-filter-form">
+        <input type="hidden" name="department" value="{{ selected_department }}">
+        <input type="hidden" name="subject" value="{{ selected_subject }}">
+        <input type="hidden" name="risk" value="{{ selected_risk }}">
+        <input type="hidden" name="q" value="{{ search_query }}">
+        <div class="ai-select-wrap">
+          <label for="hdr-sem" class="sr-only">Semester</label>
+          <select id="hdr-sem" name="semester" class="ai-select-sm" onchange="this.form.submit()">
+            <option value="">All Semesters</option>
+            {% for s in risk_report.filter_options.semesters %}
+            <option value="{{ s }}" {% if selected_semester == s %}selected{% endif %}>Sem {{ s }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="ai-select-wrap">
+          <label for="hdr-sec" class="sr-only">Section</label>
+          <select id="hdr-sec" name="section" class="ai-select-sm" onchange="this.form.submit()">
+            <option value="">All Sections</option>
+            {% for sec in risk_report.filter_options.sections %}
+            <option value="{{ sec }}" {% if selected_section == sec %}selected{% endif %}>Sec {{ sec }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </form>
       {% endif %}
+
+      <div class="ai-timestamp-chip" title="Last analysis timestamp">
+        <!-- Lucide Clock -->
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span id="ai-last-analysis">{% now "d M Y, H:i" %}</span>
+      </div>
+
+      <button type="button" id="ai-refresh-btn" class="ai-btn ai-btn-primary">
+        <!-- Lucide RefreshCw -->
+        <svg class="ai-refresh-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+        <span>Refresh predictions</span>
+      </button>
     </div>
+  </header>
+
+  <!-- Model Transparency Strip -->
+  <div class="ai-model-banner">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+    <span>
+      <strong>Engine:</strong> {{ risk_report.model_name }}.
+      {% if not risk_report.is_ml_model %}
+      Evaluates live attendance and CIE thresholds; place a validated scikit-learn <code>academic_risk.joblib</code> in <code>var/models/</code> to enable ML inference.
+      {% endif %}
+    </span>
   </div>
 
   {% if not risk_report.has_registers %}
-  <section class="panel spaced" style="text-align: center; padding: 48px 24px;">
+  <section class="ai-card ai-empty-state">
+    <div class="ai-empty-icon">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+    </div>
     <h2>No Active Registers Found</h2>
-    <p class="muted" style="max-width: 480px; margin: 8px auto 18px;">Create a course register and enroll students with attendance or marks to view academic risk analytics.</p>
-    <a href="{% url 'register-create' %}" class="button primary">Create Register</a>
+    <p>Create a course register and record attendance or CIE marks to generate live academic risk intelligence.</p>
+    <a href="{% url 'register-create' %}" class="ai-btn ai-btn-primary">Create Register</a>
   </section>
   {% else %}
 
-  <!-- A. Overview Cards -->
-  <div class="risk-kpi-grid">
-    <div class="risk-kpi-card">
-      <span class="risk-kpi-label">Total Students Analysed</span>
-      <strong class="risk-kpi-value">{{ risk_report.counts.total }}</strong>
-      <span class="risk-kpi-sub">Active enrolled students</span>
-    </div>
-    <div class="risk-kpi-card kpi-high">
-      <span class="risk-kpi-label">High-Risk Students</span>
-      <strong class="risk-kpi-value">{{ risk_report.counts.high }}</strong>
-      <span class="risk-kpi-sub">Immediate attention needed</span>
-    </div>
-    <div class="risk-kpi-card kpi-medium">
-      <span class="risk-kpi-label">Medium-Risk Students</span>
-      <strong class="risk-kpi-value">{{ risk_report.counts.medium }}</strong>
-      <span class="risk-kpi-sub">Monitor &amp; follow up</span>
-    </div>
-    <div class="risk-kpi-card kpi-low">
-      <span class="risk-kpi-label">Low-Risk Students</span>
-      <strong class="risk-kpi-value">{{ risk_report.counts.low }}</strong>
-      <span class="risk-kpi-sub">On track</span>
-    </div>
-  </div>
-
-  <!-- B. Academic Risk Distribution & D. Filters -->
-  <div class="risk-analytics-row">
-    <section class="panel risk-chart-panel">
-      <div class="panel-heading">
-        <h2>Academic Risk Distribution</h2>
-        <p class="muted">Live breakdown across analysed students.</p>
+  <!-- 4. Statistics Cards -->
+  <section class="ai-kpi-grid" aria-label="Risk overview metrics">
+    <article class="ai-kpi-card">
+      <div class="ai-kpi-top">
+        <span class="ai-kpi-label">Total Students Analysed</span>
+        <span class="ai-kpi-icon icon-indigo">
+          <!-- Lucide Users -->
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </span>
       </div>
-      <div class="risk-chart-wrap">
-        <svg id="risk-doughnut-svg" viewBox="0 0 160 160" width="160" height="160" aria-label="Academic risk distribution chart" role="img">
-          <circle cx="80" cy="80" r="58" fill="none" stroke="#e2e8f0" stroke-width="22"></circle>
-          <g id="risk-doughnut-segments" transform="rotate(-90 80 80)"></g>
-          <text x="80" y="76" text-anchor="middle" font-size="22" font-weight="800" fill="var(--text-primary)">{{ risk_report.counts.total }}</text>
-          <text x="80" y="94" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-muted)">STUDENTS</text>
-        </svg>
-        <ul class="risk-legend">
-          <li><span class="legend-dot dot-high"></span> High Risk <strong>{{ risk_report.counts.high }}</strong></li>
-          <li><span class="legend-dot dot-medium"></span> Medium Risk <strong>{{ risk_report.counts.medium }}</strong></li>
-          <li><span class="legend-dot dot-low"></span> Low Risk <strong>{{ risk_report.counts.low }}</strong></li>
+      <div class="ai-kpi-value">{{ risk_report.counts.total }}</div>
+      <div class="ai-kpi-sub">Active enrolled students across scope</div>
+    </article>
+
+    <article class="ai-kpi-card">
+      <div class="ai-kpi-top">
+        <span class="ai-kpi-label">High Risk Students</span>
+        <span class="ai-kpi-icon icon-high">
+          <!-- Lucide AlertTriangle -->
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        </span>
+      </div>
+      <div class="ai-kpi-value text-high">{{ risk_report.counts.high }}</div>
+      <div class="ai-kpi-sub">Immediate faculty intervention recommended</div>
+    </article>
+
+    <article class="ai-kpi-card">
+      <div class="ai-kpi-top">
+        <span class="ai-kpi-label">Medium Risk Students</span>
+        <span class="ai-kpi-icon icon-medium">
+          <!-- Lucide Activity -->
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        </span>
+      </div>
+      <div class="ai-kpi-value text-medium">{{ risk_report.counts.medium }}</div>
+      <div class="ai-kpi-sub">Borderline attendance or moderate CIE</div>
+    </article>
+
+    <article class="ai-kpi-card">
+      <div class="ai-kpi-top">
+        <span class="ai-kpi-label">Low Risk Students</span>
+        <span class="ai-kpi-icon icon-low">
+          <!-- Lucide ShieldCheck -->
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+        </span>
+      </div>
+      <div class="ai-kpi-value text-low">{{ risk_report.counts.low }}</div>
+      <div class="ai-kpi-sub">On track for attendance &amp; CIE</div>
+    </article>
+  </section>
+
+  <!-- 5. Academic Risk Distribution + Filters -->
+  <div class="ai-analytics-grid">
+    <section class="ai-card ai-chart-card">
+      <div class="ai-card-head">
+        <div>
+          <h2 class="ai-card-title">Academic Risk Distribution</h2>
+          <p class="ai-card-desc">Share of students by predicted risk tier</p>
+        </div>
+      </div>
+
+      <div class="ai-doughnut-layout">
+        <div class="ai-doughnut-wrap">
+          <svg id="ai-doughnut-svg" viewBox="0 0 180 180" width="180" height="180" role="img" aria-label="Academic risk distribution doughnut chart">
+            <circle cx="90" cy="90" r="66" fill="none" stroke="rgba(148,163,184,0.12)" stroke-width="20"></circle>
+            <g id="ai-doughnut-segments" transform="rotate(-90 90 90)"></g>
+            <text x="90" y="85" text-anchor="middle" font-size="26" font-weight="800" fill="#F8FAFC">{{ risk_report.counts.total }}</text>
+            <text x="90" y="105" text-anchor="middle" font-size="10" font-weight="600" letter-spacing="1" fill="#94A3B8">STUDENTS</text>
+          </svg>
+          <div id="ai-chart-tooltip" class="ai-chart-tooltip" hidden></div>
+        </div>
+
+        <ul class="ai-legend" id="ai-risk-legend">
+          <li data-tier="High">
+            <span class="ai-legend-left"><span class="ai-dot dot-high"></span> High Risk</span>
+            <span class="ai-legend-right"><strong>{{ risk_report.counts.high }}</strong> <span class="ai-pct" data-val="{{ risk_report.counts.high }}"></span></span>
+          </li>
+          <li data-tier="Medium">
+            <span class="ai-legend-left"><span class="ai-dot dot-medium"></span> Medium Risk</span>
+            <span class="ai-legend-right"><strong>{{ risk_report.counts.medium }}</strong> <span class="ai-pct" data-val="{{ risk_report.counts.medium }}"></span></span>
+          </li>
+          <li data-tier="Low">
+            <span class="ai-legend-left"><span class="ai-dot dot-low"></span> Low Risk</span>
+            <span class="ai-legend-right"><strong>{{ risk_report.counts.low }}</strong> <span class="ai-pct" data-val="{{ risk_report.counts.low }}"></span></span>
+          </li>
           {% if risk_report.counts.insufficient %}
-          <li><span class="legend-dot dot-insuff"></span> Insufficient Data <strong>{{ risk_report.counts.insufficient }}</strong></li>
+          <li data-tier="Insufficient Data">
+            <span class="ai-legend-left"><span class="ai-dot dot-insuff"></span> Insufficient Data</span>
+            <span class="ai-legend-right"><strong>{{ risk_report.counts.insufficient }}</strong> <span class="ai-pct" data-val="{{ risk_report.counts.insufficient }}"></span></span>
+          </li>
           {% endif %}
         </ul>
       </div>
     </section>
 
-    <section class="panel risk-filter-panel">
-      <div class="panel-heading">
-        <h2>Filter Students</h2>
-        <p class="muted">Filter by course attributes, risk category, or search by USN / name.</p>
+    <section class="ai-card ai-filter-card">
+      <div class="ai-card-head">
+        <div>
+          <h2 class="ai-card-title">Filter &amp; Segment</h2>
+          <p class="ai-card-desc">Narrow down cohort by course metadata, risk tier, or USN</p>
+        </div>
       </div>
-      <form method="get" class="risk-filter-form">
+
+      <form method="get" class="ai-filter-form">
         {% if not is_workspace_tab %}
-        <div class="risk-filter-grid">
-          <div>
-            <label for="f-dept">Department</label>
-            <select id="f-dept" name="department">
+        <div class="ai-filter-fields">
+          <div class="ai-field">
+            <label for="ai-f-dept">Department</label>
+            <select id="ai-f-dept" name="department">
               <option value="">All Departments</option>
               {% for d in risk_report.filter_options.departments %}
               <option value="{{ d }}" {% if selected_department == d %}selected{% endif %}>{{ d }}</option>
               {% endfor %}
             </select>
           </div>
-          <div>
-            <label for="f-sem">Semester</label>
-            <select id="f-sem" name="semester">
+          <div class="ai-field">
+            <label for="ai-f-sem">Semester</label>
+            <select id="ai-f-sem" name="semester">
               <option value="">All Semesters</option>
               {% for s in risk_report.filter_options.semesters %}
               <option value="{{ s }}" {% if selected_semester == s %}selected{% endif %}>{{ s }}</option>
               {% endfor %}
             </select>
           </div>
-          <div>
-            <label for="f-sec">Section</label>
-            <select id="f-sec" name="section">
+          <div class="ai-field">
+            <label for="ai-f-sec">Section</label>
+            <select id="ai-f-sec" name="section">
               <option value="">All Sections</option>
               {% for sec in risk_report.filter_options.sections %}
               <option value="{{ sec }}" {% if selected_section == sec %}selected{% endif %}>{{ sec }}</option>
               {% endfor %}
             </select>
           </div>
-          <div>
-            <label for="f-subj">Subject</label>
-            <select id="f-subj" name="subject">
+          <div class="ai-field">
+            <label for="ai-f-subj">Subject</label>
+            <select id="ai-f-subj" name="subject">
               <option value="">All Subjects</option>
               {% for subj in risk_report.filter_options.subjects %}
               <option value="{{ subj }}" {% if selected_subject == subj %}selected{% endif %}>{{ subj }}</option>
@@ -115,10 +230,11 @@
           </div>
         </div>
         {% endif %}
-        <div class="risk-filter-grid" style="margin-top: 10px;">
-          <div>
-            <label for="f-risk">Risk Category</label>
-            <select id="f-risk" name="risk">
+
+        <div class="ai-filter-fields" style="margin-top: 12px;">
+          <div class="ai-field">
+            <label for="ai-f-risk">Risk Category</label>
+            <select id="ai-f-risk" name="risk">
               <option value="">All Risk Levels</option>
               <option value="High" {% if selected_risk == 'High' %}selected{% endif %}>High Risk</option>
               <option value="Medium" {% if selected_risk == 'Medium' %}selected{% endif %}>Medium Risk</option>
@@ -126,96 +242,126 @@
               <option value="Insufficient Data" {% if selected_risk == 'Insufficient Data' %}selected{% endif %}>Insufficient Data</option>
             </select>
           </div>
-          <div>
-            <label for="f-q">Search USN / Name</label>
-            <input id="f-q" type="search" name="q" value="{{ search_query }}" placeholder="Search student...">
+          <div class="ai-field">
+            <label for="ai-f-q">Search USN or Name</label>
+            <input id="ai-f-q" type="search" name="q" value="{{ search_query }}" placeholder="e.g. 1KS24AI001 or name...">
           </div>
         </div>
-        <div style="display: flex; gap: 10px; margin-top: 14px;">
-          <button type="submit" class="button primary">Apply Filters</button>
-          <a href="{{ request.path }}" class="button secondary">Reset</a>
+
+        <div class="ai-filter-actions">
+          <button type="submit" class="ai-btn ai-btn-primary">Apply Filters</button>
+          <a href="{{ request.path }}" class="ai-btn ai-btn-ghost">Reset</a>
         </div>
       </form>
     </section>
   </div>
 
-  <!-- C. Student Risk Table -->
-  <section class="panel spaced">
-    <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+  <!-- 6. Student Risk Table -->
+  <section class="ai-card ai-table-card">
+    <div class="ai-table-toolbar">
       <div>
-        <h2>Student Risk Analysis</h2>
-        <p class="muted">Click <strong>View Details</strong> on any student to inspect attendance history, CIE trends, contributing factors, and interventions.</p>
+        <h2 class="ai-card-title">Student Risk Table</h2>
+        <p class="ai-card-desc">Click any column header to sort, or click <strong>View Details</strong> for explainable risk factors &amp; trends.</p>
       </div>
-      <span class="badge">{{ risk_report.records|length }} Students</span>
+      <div class="ai-table-controls">
+        <div class="ai-search-inline">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="search" id="ai-live-search" placeholder="Quick filter rows...">
+        </div>
+        <select id="ai-page-size" class="ai-select-sm" aria-label="Rows per page">
+          <option value="10">10 / page</option>
+          <option value="25" selected>25 / page</option>
+          <option value="50">50 / page</option>
+        </select>
+      </div>
     </div>
 
-    <div class="table-scroll">
-      <table class="risk-table">
+    <div class="ai-table-scroll">
+      <table class="ai-table" id="ai-risk-table">
         <thead>
           <tr>
-            <th scope="col">USN</th>
-            <th scope="col">Student Name</th>
-            {% if not is_workspace_tab %}
-            <th scope="col">Subject / Sec</th>
-            {% endif %}
-            <th scope="col">Attendance %</th>
-            <th scope="col">Assignment Avg</th>
-            <th scope="col">CIE Avg / Score</th>
-            <th scope="col">Predicted Risk Level</th>
-            <th scope="col" style="text-align: right;">Action</th>
+            <th scope="col" class="ai-sortable" data-sort="usn">USN <span class="sort-ind"></span></th>
+            <th scope="col" class="ai-sortable" data-sort="name">Student Name <span class="sort-ind"></span></th>
+            <th scope="col" class="ai-sortable" data-sort="attendance">Attendance <span class="sort-ind"></span></th>
+            <th scope="col" class="ai-sortable" data-sort="assignment">Assignment Avg <span class="sort-ind"></span></th>
+            <th scope="col" class="ai-sortable" data-sort="cie">CIE Avg <span class="sort-ind"></span></th>
+            <th scope="col" class="ai-sortable" data-sort="risk">Academic Risk <span class="sort-ind"></span></th>
+            <th scope="col" class="ai-sortable" data-sort="prob">Risk Probability <span class="sort-ind"></span></th>
+            <th scope="col" style="text-align: right;">Actions</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="ai-risk-tbody">
           {% for r in risk_report.records %}
-          <tr>
-            <td><code class="code-pill">{{ r.usn }}</code></td>
-            <td><strong>{{ r.name }}</strong></td>
-            {% if not is_workspace_tab %}
+          <tr class="ai-risk-row"
+              data-id="{{ r.id }}"
+              data-usn="{{ r.usn|lower }}"
+              data-name="{{ r.name|lower }}"
+              data-attendance="{{ r.attendance_pct|default:'-1' }}"
+              data-assignment="{{ r.assignment_pct|default:'-1' }}"
+              data-cie="{{ r.cie_pct|default:'-1' }}"
+              data-risk="{% if r.risk_level == 'High' %}3{% elif r.risk_level == 'Medium' %}2{% elif r.risk_level == 'Low' %}1{% else %}0{% endif %}"
+              data-prob="{{ r.risk_probability|default:'-1' }}">
+            <td><code class="ai-usn-pill">{{ r.usn }}</code></td>
             <td>
-              <span style="font-weight: 600;">{{ r.subject_code }}</span>
-              <br><small class="muted">{{ r.department }} · Sem {{ r.semester }} ({{ r.section }})</small>
+              <div class="ai-student-cell">
+                <strong>{{ r.name }}</strong>
+                {% if not is_workspace_tab %}
+                <small>{{ r.subject_code }} · Sem {{ r.semester }} ({{ r.section }})</small>
+                {% endif %}
+              </div>
             </td>
-            {% endif %}
             <td>
               {% if r.attendance_pct is not None %}
-              <span class="percentage-pill {% if r.attendance_pct < 75 %}percentage-low{% elif r.attendance_pct >= 85 %}percentage-high{% endif %}">
+              <span class="ai-metric-val {% if r.attendance_pct < 75 %}text-high{% elif r.attendance_pct < 85 %}text-medium{% else %}text-low{% endif %}">
                 {{ r.attendance_pct|floatformat:1 }}%
               </span>
-              <small class="muted">({{ r.attended_classes }}/{{ r.eligible_classes }})</small>
+              <small class="ai-muted">({{ r.attended_classes }}/{{ r.eligible_classes }})</small>
               {% else %}
-              <span class="muted">No classes yet</span>
+              <span class="ai-muted">No classes</span>
               {% endif %}
             </td>
             <td>
               {% if r.assignment_pct is not None %}
-              <strong>{{ r.assignment_pct|floatformat:1 }}%</strong>
+              <span class="ai-metric-val">{{ r.assignment_pct|floatformat:1 }}%</span>
               {% else %}
-              <span class="muted">—</span>
+              <span class="ai-muted">—</span>
               {% endif %}
             </td>
             <td>
               {% if r.cie_score is not None %}
-              <strong>{{ r.cie_score }}</strong> / {{ r.final_max|floatformat:0 }}
-              <small class="muted">({{ r.cie_pct }}%)</small>
+              <span class="ai-metric-val">{{ r.cie_score }}</span>
+              <small class="ai-muted">/ {{ r.final_max|floatformat:0 }} ({{ r.cie_pct }}%)</small>
               {% else %}
-              <span class="muted">—</span>
+              <span class="ai-muted">—</span>
               {% endif %}
             </td>
             <td>
-              <span class="risk-badge risk-{{ r.risk_level|slugify }}">
+              <span class="ai-risk-badge badge-{{ r.risk_level|slugify }}">
+                <span class="ai-badge-dot"></span>
                 {{ r.risk_level }}
-                {% if r.risk_probability is not None %}({{ r.risk_probability|floatformat:0 }}%){% endif %}
               </span>
             </td>
+            <td>
+              {% if r.risk_probability is not None %}
+              <div class="ai-mini-prob">
+                <div class="ai-mini-prob-track">
+                  <div class="ai-mini-prob-fill fill-{{ r.risk_level|slugify }}" style="width: {{ r.risk_probability }}%;"></div>
+                </div>
+                <span>{{ r.risk_probability|floatformat:0 }}%</span>
+              </div>
+              {% else %}
+              <span class="ai-muted">N/A</span>
+              {% endif %}
+            </td>
             <td style="text-align: right;">
-              <button type="button" class="button secondary small view-risk-details-btn" data-record-id="{{ r.id }}">
+              <button type="button" class="ai-btn ai-btn-ghost ai-btn-sm view-risk-details-btn" data-record-id="{{ r.id }}">
                 View Details
               </button>
             </td>
           </tr>
           {% empty %}
-          <tr>
-            <td colspan="8" class="muted" style="text-align: center; padding: 32px;">
+          <tr id="ai-empty-row">
+            <td colspan="8" style="text-align: center; padding: 38px; color: #94A3B8;">
               No students match the selected filters, or no students are enrolled yet.
             </td>
           </tr>
@@ -223,306 +369,677 @@
         </tbody>
       </table>
     </div>
+
+    <div class="ai-pagination" id="ai-pagination-bar">
+      <span class="ai-muted" id="ai-page-info">Showing 0 students</span>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" id="ai-prev-page" class="ai-btn ai-btn-ghost ai-btn-sm">← Prev</button>
+        <button type="button" id="ai-next-page" class="ai-btn ai-btn-ghost ai-btn-sm">Next →</button>
+      </div>
+    </div>
   </section>
 
-  <!-- E. Individual Student Details Slide-Over Drawer -->
-  <div id="risk-detail-overlay" class="risk-drawer-overlay" hidden aria-hidden="true">
-    <aside class="risk-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-student-name">
-      <div class="risk-drawer-header">
+  <!-- 7. Individual Student Risk Profile Drawer -->
+  <div id="ai-drawer-overlay" class="ai-drawer-overlay" hidden aria-hidden="true">
+    <aside class="ai-drawer" role="dialog" aria-modal="true" aria-labelledby="ai-d-name">
+      <div class="ai-drawer-head">
         <div>
-          <span id="drawer-student-usn" class="code-pill"></span>
-          <h2 id="drawer-student-name" style="margin: 4px 0 2px;"></h2>
-          <p id="drawer-student-meta" class="muted" style="margin: 0; font-size: 13px;"></p>
+          <span id="ai-d-usn" class="ai-usn-pill"></span>
+          <h2 id="ai-d-name" class="ai-drawer-name"></h2>
+          <p id="ai-d-meta" class="ai-drawer-meta"></p>
         </div>
-        <button type="button" id="risk-drawer-close" class="button secondary small" aria-label="Close details">✕ Close</button>
+        <button type="button" id="ai-drawer-close" class="ai-btn ai-btn-ghost ai-btn-sm" aria-label="Close profile">✕</button>
       </div>
 
-      <div class="risk-drawer-body">
-        <!-- Risk Summary -->
-        <div class="drawer-section">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <strong>Predicted Academic Risk</strong>
-            <span id="drawer-risk-badge" class="risk-badge"></span>
+      <div class="ai-drawer-body">
+        <!-- B. Academic Overview -->
+        <div class="ai-drawer-mini-grid">
+          <div class="ai-mini-stat">
+            <span>Attendance</span>
+            <strong id="ai-d-att">—</strong>
           </div>
-          <div class="risk-prob-bar-bg">
-            <div id="drawer-risk-bar" class="risk-prob-bar-fill"></div>
+          <div class="ai-mini-stat">
+            <span>Assignment Avg</span>
+            <strong id="ai-d-assign">—</strong>
           </div>
-          <small id="drawer-risk-prob-label" class="muted"></small>
+          <div class="ai-mini-stat">
+            <span>CIE Score</span>
+            <strong id="ai-d-cie">—</strong>
+          </div>
+          <div class="ai-mini-stat">
+            <span>Missed (AB)</span>
+            <strong id="ai-d-missed">0</strong>
+          </div>
         </div>
 
-        <!-- Contributing Factors -->
-        <div class="drawer-section">
+        <!-- C. Risk Assessment -->
+        <div class="ai-drawer-card">
+          <div class="ai-drawer-card-head">
+            <h3>Risk Assessment</h3>
+            <span id="ai-d-risk-badge" class="ai-risk-badge"></span>
+          </div>
+          <div class="ai-prob-track">
+            <div id="ai-d-prob-bar" class="ai-prob-fill"></div>
+          </div>
+          <div class="ai-prob-meta">
+            <span id="ai-d-prob-text"></span>
+            <span id="ai-d-model-text">{{ risk_report.model_name }}</span>
+          </div>
+        </div>
+
+        <!-- D. Explainable Factors -->
+        <div class="ai-drawer-card">
           <h3>Contributing Risk Factors</h3>
-          <ul id="drawer-factors" class="drawer-list"></ul>
+          <ul id="ai-d-factors" class="ai-drawer-list"></ul>
         </div>
 
-        <!-- Suggested Faculty Interventions -->
-        <div class="drawer-section">
-          <h3>Suggested Faculty Interventions</h3>
-          <ul id="drawer-interventions" class="drawer-list"></ul>
+        <!-- E. Academic Performance Charts (Attendance Line + CIE Bar) -->
+        <div class="ai-drawer-card">
+          <h3>Attendance Trend</h3>
+          <div id="ai-d-att-trend" class="ai-trend-box"></div>
         </div>
 
-        <!-- CIE Performance & Trend -->
-        <div class="drawer-section">
-          <h3>CIE Performance &amp; Trend</h3>
-          <div id="drawer-cie-bars" class="drawer-cie-grid"></div>
+        <div class="ai-drawer-card">
+          <h3>CIE Performance Breakdown</h3>
+          <div id="ai-d-cie-bars" class="ai-cie-bars"></div>
         </div>
 
-        <!-- Attendance History -->
-        <div class="drawer-section">
-          <h3>Recent Attendance History</h3>
-          <div id="drawer-att-history" class="drawer-att-strip"></div>
+        <div class="ai-drawer-card">
+          <h3>Assessment &amp; Class History</h3>
+          <div id="ai-d-history" class="ai-history-chips"></div>
+        </div>
+
+        <!-- F. Recommended Faculty Actions -->
+        <div class="ai-drawer-card">
+          <h3>Recommended Faculty Actions</h3>
+          <ul id="ai-d-interventions" class="ai-drawer-list"></ul>
         </div>
       </div>
     </aside>
   </div>
   {% endif %}
+
+  <!-- Toast Container -->
+  <div id="ai-toast" class="ai-toast" hidden role="status" aria-live="polite"></div>
 </div>
 
 <script id="risk-records-data" type="application/json">{{ risk_records_json|safe }}</script>
 
 <style>
-  .risk-kpi-grid {
+  /* Dark SaaS Academic Intelligence Theme */
+  body.academic-intel-body { background: #0B1120; color: #F8FAFC; }
+  body.academic-intel-body .sidebar { background: #101827; border-right: 1px solid rgba(148,163,184,0.12); }
+  body.academic-intel-body .topbar { background: #101827; border-bottom: 1px solid rgba(148,163,184,0.12); color: #E2E8F0; }
+  body.academic-intel-body .date-chip { background: #151F30; border-color: rgba(148,163,184,0.16); color: #CBD5E1; }
+
+  .ai-shell {
+    position: relative;
+    background: #0B1120;
+    color: #F8FAFC;
+    border-radius: 16px;
+    padding: 24px;
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    overflow: hidden;
+    font-family: var(--font-sans);
+  }
+  .ai-ambient-glow {
+    position: absolute;
+    top: -120px;
+    right: -80px;
+    width: 420px;
+    height: 300px;
+    background: radial-gradient(circle, rgba(99,102,241,0.18) 0%, rgba(6,182,212,0.08) 45%, transparent 75%);
+    pointer-events: none;
+  }
+
+  /* Header */
+  .ai-header {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .ai-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #06B6D4;
+    margin-bottom: 6px;
+  }
+  .ai-live-dot { width: 7px; height: 7px; border-radius: 999px; background: #22C55E; box-shadow: 0 0 8px #22C55E; }
+  .ai-model-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(99,102,241,0.15);
+    color: #A5B4FC;
+    border: 1px solid rgba(99,102,241,0.3);
+    letter-spacing: 0.02em;
+    text-transform: none;
+  }
+  .ai-model-pill.is-ml { background: rgba(34,197,94,0.15); color: #86EFAC; border-color: rgba(34,197,94,0.3); }
+  .ai-title { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.02em; color: #F8FAFC; }
+  .ai-subtitle { margin: 4px 0 0; font-size: 14px; color: #94A3B8; }
+
+  .ai-header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ai-quick-selectors { display: flex; gap: 8px; }
+  .ai-select-sm {
+    background: #151F30;
+    color: #E2E8F0;
+    border: 1px solid rgba(148,163,184,0.2);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .ai-timestamp-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #151F30;
+    border: 1px solid rgba(148,163,184,0.16);
+    color: #94A3B8;
+    border-radius: 8px;
+    padding: 7px 11px;
+    font-size: 12px;
+  }
+
+  /* Buttons */
+  .ai-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid transparent;
+    text-decoration: none;
+    transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+  .ai-btn:hover { transform: translateY(-1px); }
+  .ai-btn-primary { background: linear-gradient(135deg, #6366F1, #8B5CF6); color: #fff; }
+  .ai-btn-primary:hover { filter: brightness(1.08); }
+  .ai-btn-ghost { background: #1B293D; color: #E2E8F0; border-color: rgba(148,163,184,0.2); }
+  .ai-btn-ghost:hover { background: #23354E; border-color: rgba(148,163,184,0.35); }
+  .ai-btn-sm { padding: 5px 10px; font-size: 12px; }
+  .ai-refresh-icon.spinning { animation: ai-spin 0.7s linear infinite; }
+  @keyframes ai-spin { to { transform: rotate(360deg); } }
+
+  /* Model Banner */
+  .ai-model-banner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    margin-bottom: 18px;
+    background: rgba(6, 182, 212, 0.08);
+    border: 1px solid rgba(6, 182, 212, 0.22);
+    border-radius: 10px;
+    font-size: 13px;
+    color: #CFFAFE;
+  }
+  .ai-model-banner code { background: rgba(15,23,42,0.6); padding: 1px 6px; border-radius: 4px; color: #67E8F9; font-size: 12px; }
+
+  /* KPI Cards */
+  .ai-kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    grid-template-columns: repeat(4, 1fr);
     gap: 14px;
     margin-bottom: 18px;
   }
-  .risk-kpi-card {
-    background: var(--surface-card, #fff);
-    border: 1px solid var(--border-light, #e4ebe2);
-    border-radius: var(--radius-md, 10px);
-    padding: 16px 18px;
-    box-shadow: var(--shadow-xs);
+  @media (max-width: 1024px) { .ai-kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .ai-kpi-grid { grid-template-columns: 1fr; } }
+
+  .ai-kpi-card {
+    background: linear-gradient(180deg, #151F30 0%, #1B293D 100%);
+    border: 1px solid rgba(148,163,184,0.14);
+    border-radius: 12px;
+    padding: 18px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    justify-content: space-between;
+    min-height: 128px;
+    transition: transform 0.18s ease, border-color 0.18s ease;
   }
-  .risk-kpi-label { font-size: 12px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
-  .risk-kpi-value { font-size: 28px; font-weight: 800; color: var(--text-primary); line-height: 1.1; }
-  .risk-kpi-sub { font-size: 12px; color: var(--text-muted); }
-  .kpi-high { border-left: 4px solid #dc2626; }
-  .kpi-high .risk-kpi-value { color: #b91c1c; }
-  .kpi-medium { border-left: 4px solid #d97706; }
-  .kpi-medium .risk-kpi-value { color: #b45309; }
-  .kpi-low { border-left: 4px solid #16a34a; }
-  .kpi-low .risk-kpi-value { color: #15803d; }
+  .ai-kpi-card:hover { transform: translateY(-2px); border-color: rgba(99,102,241,0.4); }
+  .ai-kpi-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .ai-kpi-label { font-size: 12px; font-weight: 600; color: #94A3B8; }
+  .ai-kpi-icon {
+    width: 34px; height: 34px; border-radius: 9px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .icon-indigo { background: rgba(99,102,241,0.16); color: #818CF8; }
+  .icon-high { background: rgba(239,68,68,0.16); color: #F87171; }
+  .icon-medium { background: rgba(245,158,11,0.16); color: #FBBF24; }
+  .icon-low { background: rgba(34,197,94,0.16); color: #4ADE80; }
 
-  .risk-analytics-row {
+  .ai-kpi-value { font-size: 32px; font-weight: 800; letter-spacing: -0.02em; color: #F8FAFC; margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
+  .ai-kpi-sub { font-size: 12px; color: #64748B; }
+  .text-high { color: #F87171 !important; }
+  .text-medium { color: #FBBF24 !important; }
+  .text-low { color: #4ADE80 !important; }
+  .ai-muted { color: #94A3B8; font-size: 12px; }
+
+  /* Analytics & Filter Row */
+  .ai-analytics-grid {
     display: grid;
-    grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.6fr);
+    grid-template-columns: minmax(290px, 1fr) minmax(320px, 1.5fr);
     gap: 16px;
     margin-bottom: 18px;
   }
-  @media (max-width: 900px) {
-    .risk-analytics-row { grid-template-columns: 1fr; }
-  }
-  .risk-chart-wrap {
-    display: flex;
-    align-items: center;
-    gap: 24px;
-    flex-wrap: wrap;
-    padding-top: 6px;
-  }
-  .risk-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
-  .risk-legend li { display: flex; align-items: center; gap: 8px; }
-  .risk-legend strong { margin-left: auto; padding-left: 14px; font-family: var(--font-mono); }
-  .legend-dot { width: 12px; height: 12px; border-radius: 999px; display: inline-block; }
-  .dot-high { background: #dc2626; }
-  .dot-medium { background: #f59e0b; }
-  .dot-low { background: #16a34a; }
-  .dot-insuff { background: #94a3b8; }
+  @media (max-width: 960px) { .ai-analytics-grid { grid-template-columns: 1fr; } }
 
-  .risk-filter-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px;
+  .ai-card {
+    background: #151F30;
+    border: 1px solid rgba(148,163,184,0.14);
+    border-radius: 12px;
+    padding: 20px;
   }
-  .risk-filter-form label { display: block; font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 4px; }
-  .risk-filter-form select, .risk-filter-form input { width: 100%; }
+  .ai-card-head { margin-bottom: 14px; }
+  .ai-card-title { margin: 0; font-size: 16px; font-weight: 700; color: #F8FAFC; }
+  .ai-card-desc { margin: 3px 0 0; font-size: 12.5px; color: #94A3B8; }
 
-  .risk-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 3px 10px;
-    border-radius: 999px;
+  .ai-doughnut-layout { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; }
+  .ai-doughnut-wrap { position: relative; }
+  .ai-chart-tooltip {
+    position: absolute;
+    background: #0B1120;
+    border: 1px solid rgba(148,163,184,0.25);
+    color: #F8FAFC;
+    padding: 6px 10px;
+    border-radius: 8px;
     font-size: 12px;
+    pointer-events: none;
+    white-space: nowrap;
+    box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+    z-index: 20;
+  }
+  .ai-legend { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 170px; display: flex; flex-direction: column; gap: 11px; }
+  .ai-legend li { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: #CBD5E1; }
+  .ai-legend-left { display: inline-flex; align-items: center; gap: 8px; }
+  .ai-legend-right { font-family: var(--font-mono); font-size: 13px; }
+  .ai-pct { color: #64748B; font-size: 12px; margin-left: 4px; }
+  .ai-dot { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
+  .dot-high { background: #EF4444; }
+  .dot-medium { background: #F59E0B; }
+  .dot-low { background: #22C55E; }
+  .dot-insuff { background: #64748B; }
+
+  /* Filter Form */
+  .ai-filter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; }
+  .ai-field label { display: block; font-size: 11px; font-weight: 700; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 5px; }
+  .ai-field select, .ai-field input {
+    width: 100%;
+    background: #0B1120;
+    border: 1px solid rgba(148,163,184,0.2);
+    color: #F8FAFC;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  .ai-field select:focus, .ai-field input:focus { outline: none; border-color: #6366F1; }
+  .ai-filter-actions { display: flex; gap: 10px; margin-top: 16px; }
+
+  /* Table */
+  .ai-table-toolbar { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+  .ai-table-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .ai-search-inline {
+    display: flex; align-items: center; gap: 7px;
+    background: #0B1120; border: 1px solid rgba(148,163,184,0.2); border-radius: 8px; padding: 6px 10px; color: #94A3B8;
+  }
+  .ai-search-inline input { background: transparent; border: none; color: #F8FAFC; font-size: 13px; outline: none; width: 170px; }
+
+  .ai-table-scroll { overflow-x: auto; border: 1px solid rgba(148,163,184,0.12); border-radius: 10px; background: #101827; }
+  .ai-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .ai-table thead th {
+    background: #151F30;
+    color: #94A3B8;
+    font-size: 11.5px;
     font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 11px 14px;
+    text-align: left;
+    border-bottom: 1px solid rgba(148,163,184,0.14);
     white-space: nowrap;
   }
-  .risk-high { background: #fee2e2; color: #991b1b; }
-  .risk-medium { background: #fef3c7; color: #92400e; }
-  .risk-low { background: #dcfce7; color: #166534; }
-  .risk-insufficient-data { background: #f1f5f9; color: #475569; }
-
-  .risk-drawer-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(15, 35, 27, 0.45);
-    z-index: 900;
-    display: flex;
-    justify-content: flex-end;
-  }
-  .risk-drawer-overlay[hidden] { display: none; }
-  .risk-drawer {
-    width: min(520px, 96vw);
-    background: #fff;
-    height: 100%;
-    overflow-y: auto;
-    padding: 22px;
-    box-shadow: var(--shadow-xl);
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .risk-drawer-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--border-light);
-  }
-  .drawer-section {
+  .ai-sortable { cursor: pointer; user-select: none; }
+  .ai-sortable:hover { color: #F8FAFC; }
+  .ai-table tbody td {
     padding: 12px 14px;
-    background: #f8fafc;
-    border: 1px solid var(--border-light);
-    border-radius: 10px;
-    margin-bottom: 12px;
+    border-bottom: 1px solid rgba(148,163,184,0.08);
+    color: #E2E8F0;
+    vertical-align: middle;
   }
-  .drawer-section h3 { margin: 0 0 8px; font-size: 14px; }
-  .drawer-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.55; }
-  .risk-prob-bar-bg { height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-bottom: 6px; }
-  .risk-prob-bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
-
-  .drawer-cie-grid {
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: 8px;
-    align-items: end;
-    text-align: center;
-  }
-  .cie-col-item { background: #fff; border: 1px solid var(--border-light); border-radius: 8px; padding: 8px 4px; }
-  .cie-col-bar-wrap { height: 52px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 4px; }
-  .cie-col-bar { width: 18px; background: var(--emerald-600, #2c654e); border-radius: 4px 4px 0 0; min-height: 3px; }
-  .cie-col-val { font-size: 12px; font-weight: 700; display: block; }
-  .cie-col-key { font-size: 11px; color: var(--text-muted); }
-
-  .drawer-att-strip { display: flex; flex-wrap: wrap; gap: 6px; }
-  .att-chip {
-    font-size: 11px;
-    padding: 4px 8px;
+  .ai-table tbody tr:hover { background: #1B293D; }
+  .ai-usn-pill {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    background: rgba(99,102,241,0.14);
+    color: #C7D2FE;
+    padding: 3px 8px;
     border-radius: 6px;
-    border: 1px solid var(--border-light);
-    background: #fff;
   }
-  .att-chip-present { border-color: #86efac; background: #f0fdf4; color: #166534; }
-  .att-chip-absent { border-color: #fca5a5; background: #fef2f2; color: #991b1b; font-weight: 700; }
+  .ai-student-cell strong { display: block; color: #F8FAFC; }
+  .ai-student-cell small { color: #94A3B8; font-size: 11.5px; }
+  .ai-metric-val { font-family: var(--font-mono); font-weight: 700; }
+
+  .ai-risk-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap;
+  }
+  .ai-badge-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+  .badge-high { background: rgba(239,68,68,0.15); color: #FCA5A5; }
+  .badge-medium { background: rgba(245,158,11,0.15); color: #FCD34D; }
+  .badge-low { background: rgba(34,197,94,0.15); color: #86EFAC; }
+  .badge-insufficient-data { background: rgba(148,163,184,0.14); color: #CBD5E1; }
+
+  .ai-mini-prob { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 12px; }
+  .ai-mini-prob-track { width: 58px; height: 6px; background: rgba(148,163,184,0.16); border-radius: 999px; overflow: hidden; }
+  .ai-mini-prob-fill { height: 100%; border-radius: 999px; }
+  .fill-high { background: #EF4444; }
+  .fill-medium { background: #F59E0B; }
+  .fill-low { background: #22C55E; }
+
+  .ai-pagination { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; flex-wrap: wrap; gap: 10px; }
+
+  /* Drawer */
+  .ai-drawer-overlay {
+    position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(4px);
+    z-index: 1000; display: flex; justify-content: flex-end;
+  }
+  .ai-drawer-overlay[hidden] { display: none; }
+  .ai-drawer {
+    width: min(560px, 100vw);
+    height: 100%;
+    background: #101827;
+    border-left: 1px solid rgba(148,163,184,0.16);
+    overflow-y: auto;
+    padding: 24px;
+    display: flex; flex-direction: column; gap: 16px;
+    animation: ai-slide-in 0.22s ease;
+  }
+  @keyframes ai-slide-in { from { transform: translateX(30px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+  .ai-drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid rgba(148,163,184,0.14); }
+  .ai-drawer-name { margin: 6px 0 2px; font-size: 20px; color: #F8FAFC; }
+  .ai-drawer-meta { margin: 0; font-size: 13px; color: #94A3B8; }
+
+  .ai-drawer-mini-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  @media (max-width: 520px) { .ai-drawer-mini-grid { grid-template-columns: repeat(2, 1fr); } }
+  .ai-mini-stat { background: #151F30; border: 1px solid rgba(148,163,184,0.12); border-radius: 10px; padding: 10px; }
+  .ai-mini-stat span { display: block; font-size: 11px; color: #94A3B8; }
+  .ai-mini-stat strong { font-size: 16px; color: #F8FAFC; font-family: var(--font-mono); }
+
+  .ai-drawer-card { background: #151F30; border: 1px solid rgba(148,163,184,0.12); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .ai-drawer-card h3 { margin: 0 0 10px; font-size: 13.5px; font-weight: 700; color: #E2E8F0; }
+  .ai-drawer-card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .ai-drawer-card-head h3 { margin: 0; }
+  .ai-prob-track { height: 8px; background: rgba(148,163,184,0.15); border-radius: 999px; overflow: hidden; margin-bottom: 8px; }
+  .ai-prob-fill { height: 100%; border-radius: 999px; transition: width 0.3s ease; }
+  .ai-prob-meta { display: flex; justify-content: space-between; font-size: 11.5px; color: #94A3B8; flex-wrap: wrap; gap: 6px; }
+  .ai-drawer-list { margin: 0; padding-left: 18px; font-size: 13px; color: #CBD5E1; line-height: 1.6; }
+
+  .ai-cie-bars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; text-align: center; }
+  .ai-cie-item { background: #0B1120; border: 1px solid rgba(148,163,184,0.12); border-radius: 8px; padding: 8px 4px; }
+  .ai-cie-bar-wrap { height: 54px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 5px; }
+  .ai-cie-bar { width: 16px; background: linear-gradient(180deg, #06B6D4, #6366F1); border-radius: 4px 4px 0 0; min-height: 3px; }
+  .ai-cie-val { display: block; font-size: 12px; font-weight: 700; color: #F8FAFC; font-family: var(--font-mono); }
+  .ai-cie-key { font-size: 10.5px; color: #94A3B8; }
+
+  .ai-history-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ai-h-chip { font-size: 11px; padding: 4px 8px; border-radius: 6px; background: #0B1120; border: 1px solid rgba(148,163,184,0.16); color: #CBD5E1; }
+  .ai-h-chip.is-p { border-color: rgba(34,197,94,0.35); color: #86EFAC; background: rgba(34,197,94,0.1); }
+  .ai-h-chip.is-a { border-color: rgba(239,68,68,0.4); color: #FCA5A5; background: rgba(239,68,68,0.12); font-weight: 700; }
+
+  .ai-empty-state { text-align: center; padding: 48px 24px; }
+  .ai-empty-icon { width: 54px; height: 54px; margin: 0 auto 14px; border-radius: 14px; background: rgba(99,102,241,0.15); color: #818CF8; display: flex; align-items: center; justify-content: center; }
+
+  .ai-toast {
+    position: fixed; bottom: 22px; right: 22px; z-index: 1200;
+    background: #1B293D; border: 1px solid rgba(99,102,241,0.45); color: #F8FAFC;
+    padding: 10px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+  }
+  .ai-toast[hidden] { display: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ai-btn, .ai-kpi-card, .ai-drawer, .ai-refresh-icon { transition: none !important; animation: none !important; }
+  }
 </style>
 
 <script>
 document.addEventListener("DOMContentLoaded", function() {
-  // 1. Render SVG Doughnut Chart
-  var dash = document.querySelector(".risk-dashboard");
-  var segGroup = document.getElementById("risk-doughnut-segments");
-  if (dash && segGroup) {
-    var counts = [
-      { val: parseInt(dash.dataset.high || "0", 10), color: "#dc2626" },
-      { val: parseInt(dash.dataset.medium || "0", 10), color: "#f59e0b" },
-      { val: parseInt(dash.dataset.low || "0", 10), color: "#16a34a" },
-      { val: parseInt(dash.dataset.insufficient || "0", 10), color: "#94a3b8" }
-    ];
-    var total = counts.reduce(function(s, c) { return s + c.val; }, 0);
-    if (total > 0) {
-      var r = 58;
-      var circ = 2 * Math.PI * r;
-      var offset = 0;
-      counts.forEach(function(c) {
-        if (c.val <= 0) return;
-        var len = (c.val / total) * circ;
-        var circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-        circle.setAttribute("cx", "80");
-        circle.setAttribute("cy", "80");
-        circle.setAttribute("r", String(r));
-        circle.setAttribute("fill", "none");
-        circle.setAttribute("stroke", c.color);
-        circle.setAttribute("stroke-width", "22");
-        circle.setAttribute("stroke-dasharray", len + " " + circ);
-        circle.setAttribute("stroke-dashoffset", String(-offset));
-        segGroup.appendChild(circle);
-        offset += len;
-      });
-    }
+  var shell = document.getElementById("ai-dashboard");
+  if (!shell) return;
+
+  function showToast(msg) {
+    var t = document.getElementById("ai-toast");
+    if (!t) return;
+    t.textContent = msg;
+    t.hidden = false;
+    setTimeout(function() { t.hidden = true; }, 2600);
   }
 
-  // 2. Student Details Drawer
+  // Refresh predictions button
+  var refreshBtn = document.getElementById("ai-refresh-btn");
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", function() {
+      var icon = refreshBtn.querySelector(".ai-refresh-icon");
+      if (icon) icon.classList.add("spinning");
+      showToast("Refreshing live academic risk predictions...");
+      setTimeout(function() { window.location.reload(); }, 350);
+    });
+  }
+
+  // 1. Doughnut Chart + Percentages + Tooltips
+  var segGroup = document.getElementById("ai-doughnut-segments");
+  var tooltip = document.getElementById("ai-chart-tooltip");
+  var totalCount = parseInt(shell.dataset.total || "0", 10);
+
+  document.querySelectorAll(".ai-pct").forEach(function(el) {
+    var v = parseInt(el.dataset.val || "0", 10);
+    el.textContent = totalCount > 0 ? "(" + ((v / totalCount) * 100).toFixed(0) + "%)" : "(0%)";
+  });
+
+  if (segGroup && totalCount > 0) {
+    var tiers = [
+      { label: "High Risk", val: parseInt(shell.dataset.high || "0", 10), color: "#EF4444" },
+      { label: "Medium Risk", val: parseInt(shell.dataset.medium || "0", 10), color: "#F59E0B" },
+      { label: "Low Risk", val: parseInt(shell.dataset.low || "0", 10), color: "#22C55E" },
+      { label: "Insufficient Data", val: parseInt(shell.dataset.insufficient || "0", 10), color: "#64748B" }
+    ];
+    var r = 66, circ = 2 * Math.PI * r, offset = 0;
+    tiers.forEach(function(t) {
+      if (t.val <= 0) return;
+      var len = (t.val / totalCount) * circ;
+      var c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      c.setAttribute("cx", "90"); c.setAttribute("cy", "90"); c.setAttribute("r", String(r));
+      c.setAttribute("fill", "none"); c.setAttribute("stroke", t.color); c.setAttribute("stroke-width", "20");
+      c.setAttribute("stroke-dasharray", len + " " + circ);
+      c.setAttribute("stroke-dashoffset", String(-offset));
+      c.style.cursor = "pointer";
+      c.addEventListener("mouseenter", function(ev) {
+        if (!tooltip) return;
+        tooltip.textContent = t.label + ": " + t.val + " (" + ((t.val / totalCount) * 100).toFixed(1) + "%)";
+        tooltip.hidden = false;
+      });
+      c.addEventListener("mousemove", function(ev) {
+        if (!tooltip) return;
+        var rect = segGroup.ownerSVGElement.getBoundingClientRect();
+        tooltip.style.left = (ev.clientX - rect.left + 12) + "px";
+        tooltip.style.top = (ev.clientY - rect.top - 12) + "px";
+      });
+      c.addEventListener("mouseleave", function() { if (tooltip) tooltip.hidden = true; });
+      segGroup.appendChild(c);
+      offset += len;
+    });
+  }
+
+  // 2. Table Search, Sorting & Pagination
+  var tbody = document.getElementById("ai-risk-tbody");
+  var allRows = tbody ? Array.prototype.slice.call(tbody.querySelectorAll(".ai-risk-row")) : [];
+  var liveSearch = document.getElementById("ai-live-search");
+  var pageSizeSel = document.getElementById("ai-page-size");
+  var prevBtn = document.getElementById("ai-prev-page");
+  var nextBtn = document.getElementById("ai-next-page");
+  var pageInfo = document.getElementById("ai-page-info");
+  var currentPage = 1, sortKey = null, sortAsc = true;
+
+  function renderTable() {
+    if (!tbody || allRows.length === 0) return;
+    var q = (liveSearch ? liveSearch.value : "").trim().toLowerCase();
+    var filtered = allRows.filter(function(row) {
+      return !q || (row.dataset.usn || "").indexOf(q) !== -1 || (row.dataset.name || "").indexOf(q) !== -1;
+    });
+    if (sortKey) {
+      filtered.sort(function(a, b) {
+        var va = a.dataset[sortKey] || "", vb = b.dataset[sortKey] || "";
+        var na = parseFloat(va), nb = parseFloat(vb);
+        var cmp = (!isNaN(na) && !isNaN(nb)) ? (na - nb) : va.localeCompare(vb);
+        return sortAsc ? cmp : -cmp;
+      });
+    }
+    var pageSize = parseInt(pageSizeSel ? pageSizeSel.value : "25", 10);
+    var totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    if (currentPage > totalPages) currentPage = totalPages;
+    var start = (currentPage - 1) * pageSize;
+    var end = start + pageSize;
+
+    allRows.forEach(function(r) { r.style.display = "none"; });
+    filtered.slice(start, end).forEach(function(r) {
+      tbody.appendChild(r);
+      r.style.display = "";
+    });
+    if (pageInfo) {
+      pageInfo.textContent = filtered.length
+        ? "Showing " + (start + 1) + "–" + Math.min(end, filtered.length) + " of " + filtered.length + " students"
+        : "No matching students";
+    }
+    if (prevBtn) prevBtn.disabled = currentPage <= 1;
+    if (nextBtn) nextBtn.disabled = currentPage >= totalPages;
+  }
+
+  document.querySelectorAll(".ai-sortable").forEach(function(th) {
+    th.addEventListener("click", function() {
+      var k = th.dataset.sort;
+      if (sortKey === k) sortAsc = !sortAsc;
+      else { sortKey = k; sortAsc = true; }
+      document.querySelectorAll(".sort-ind").forEach(function(s) { s.textContent = ""; });
+      var ind = th.querySelector(".sort-ind");
+      if (ind) ind.textContent = sortAsc ? " ↑" : " ↓";
+      renderTable();
+    });
+  });
+
+  if (liveSearch) liveSearch.addEventListener("input", function() { currentPage = 1; renderTable(); });
+  if (pageSizeSel) pageSizeSel.addEventListener("change", function() { currentPage = 1; renderTable(); });
+  if (prevBtn) prevBtn.addEventListener("click", function() { if (currentPage > 1) { currentPage--; renderTable(); } });
+  if (nextBtn) nextBtn.addEventListener("click", function() { currentPage++; renderTable(); });
+  renderTable();
+
+  // 3. Student Details Drawer + Attendance Line Chart
   var dataEl = document.getElementById("risk-records-data");
   var records = dataEl ? JSON.parse(dataEl.textContent || "[]") : [];
   var byId = {};
   records.forEach(function(r) { byId[r.id] = r; });
 
-  var overlay = document.getElementById("risk-detail-overlay");
-  var closeBtn = document.getElementById("risk-drawer-close");
+  var overlay = document.getElementById("ai-drawer-overlay");
+  var closeBtn = document.getElementById("ai-drawer-close");
 
   function openDrawer(rec) {
     if (!rec || !overlay) return;
-    document.getElementById("drawer-student-usn").textContent = rec.usn;
-    document.getElementById("drawer-student-name").textContent = rec.name;
-    document.getElementById("drawer-student-meta").textContent =
+    document.getElementById("ai-d-usn").textContent = rec.usn;
+    document.getElementById("ai-d-name").textContent = rec.name;
+    document.getElementById("ai-d-meta").textContent =
       rec.department + " · Sem " + rec.semester + " (Sec " + rec.section + ") · " + rec.subject_code + " (" + rec.subject_name + ")";
 
-    var badge = document.getElementById("drawer-risk-badge");
-    badge.textContent = rec.risk_level;
-    badge.className = "risk-badge risk-" + rec.risk_level.toLowerCase().replace(/\s+/g, "-");
+    document.getElementById("ai-d-att").textContent = rec.attendance_pct !== null ? rec.attendance_pct.toFixed(1) + "%" : "N/A";
+    document.getElementById("ai-d-assign").textContent = rec.assignment_pct !== null ? rec.assignment_pct.toFixed(1) + "%" : "—";
+    document.getElementById("ai-d-cie").textContent = rec.cie_score !== null ? rec.cie_score + "/" + Math.round(rec.final_max) : "—";
+    var missedCount = (rec.cie_breakdown || []).filter(function(b) { return b.value === "AB"; }).length;
+    document.getElementById("ai-d-missed").textContent = String(missedCount);
 
-    var bar = document.getElementById("drawer-risk-bar");
-    var probLabel = document.getElementById("drawer-risk-prob-label");
+    var badge = document.getElementById("ai-d-risk-badge");
+    badge.textContent = rec.risk_level;
+    badge.className = "ai-risk-badge badge-" + rec.risk_level.toLowerCase().replace(/\s+/g, "-");
+
+    var bar = document.getElementById("ai-d-prob-bar");
+    var probText = document.getElementById("ai-d-prob-text");
     if (rec.risk_probability !== null && rec.risk_probability !== undefined) {
       bar.style.width = rec.risk_probability + "%";
-      bar.style.background = rec.risk_level === "High" ? "#dc2626" : (rec.risk_level === "Medium" ? "#f59e0b" : "#16a34a");
-      probLabel.textContent = "Estimated risk score: " + rec.risk_probability.toFixed(1) + "%";
+      bar.style.background = rec.risk_level === "High" ? "#EF4444" : (rec.risk_level === "Medium" ? "#F59E0B" : "#22C55E");
+      probText.textContent = "Risk score: " + rec.risk_probability.toFixed(1) + "%";
     } else {
       bar.style.width = "0%";
-      probLabel.textContent = "Insufficient historical data to compute risk score.";
+      probText.textContent = "Insufficient data for risk score";
     }
 
-    var factorsEl = document.getElementById("drawer-factors");
+    var factorsEl = document.getElementById("ai-d-factors");
     factorsEl.innerHTML = "";
     (rec.factors || []).forEach(function(f) {
-      var li = document.createElement("li");
-      li.textContent = f;
-      factorsEl.appendChild(li);
+      var li = document.createElement("li"); li.textContent = f; factorsEl.appendChild(li);
     });
 
-    var intervEl = document.getElementById("drawer-interventions");
+    var intervEl = document.getElementById("ai-d-interventions");
     intervEl.innerHTML = "";
     (rec.interventions || []).forEach(function(iv) {
-      var li = document.createElement("li");
-      li.textContent = iv;
-      intervEl.appendChild(li);
+      var li = document.createElement("li"); li.textContent = iv; intervEl.appendChild(li);
     });
 
-    var cieEl = document.getElementById("drawer-cie-bars");
+    // Attendance Trend SVG Line Chart
+    var trendBox = document.getElementById("ai-d-att-trend");
+    trendBox.innerHTML = "";
+    var hist = (rec.attendance_history || []).filter(function(h) { return h.status === "Present" || h.status === "Absent"; });
+    if (hist.length === 0) {
+      trendBox.innerHTML = '<span class="ai-muted">No conducted classes recorded yet.</span>';
+    } else {
+      var pCount = 0, pts = [];
+      hist.forEach(function(h, idx) {
+        if (h.status === "Present") pCount++;
+        pts.push(((pCount / (idx + 1)) * 100));
+      });
+      var W = 440, H = 90, pad = 12;
+      var coords = pts.map(function(pct, i) {
+        var x = pts.length === 1 ? W / 2 : pad + (i / (pts.length - 1)) * (W - 2 * pad);
+        var y = H - pad - (pct / 100) * (H - 2 * pad);
+        return x.toFixed(1) + "," + y.toFixed(1);
+      }).join(" ");
+      var y75 = (H - pad - 0.75 * (H - 2 * pad)).toFixed(1);
+      trendBox.innerHTML =
+        '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:90px;display:block;">' +
+        '<line x1="0" y1="' + y75 + '" x2="' + W + '" y2="' + y75 + '" stroke="rgba(239,68,68,0.35)" stroke-dasharray="4 4"/>' +
+        '<polyline fill="none" stroke="#06B6D4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="' + coords + '"/>' +
+        '</svg><div style="display:flex;justify-content:space-between;font-size:11px;color:#64748B;"><span>Class 1</span><span>75% threshold (dashed)</span><span>Latest (' + pts[pts.length - 1].toFixed(0) + '%)</span></div>';
+    }
+
+    var cieEl = document.getElementById("ai-d-cie-bars");
     cieEl.innerHTML = "";
     (rec.cie_breakdown || []).forEach(function(item) {
-      var pct = item.pct !== null && item.pct !== undefined ? Math.max(5, Math.min(100, item.pct)) : 0;
+      var pct = item.pct !== null && item.pct !== undefined ? Math.max(6, Math.min(100, item.pct)) : 0;
       var col = document.createElement("div");
-      col.className = "cie-col-item";
+      col.className = "ai-cie-item";
       col.innerHTML =
-        '<div class="cie-col-bar-wrap"><div class="cie-col-bar" style="height:' + (pct * 0.5) + 'px;"></div></div>' +
-        '<span class="cie-col-val">' + item.value + '</span>' +
-        '<span class="cie-col-key">' + item.key + ' /' + item.max + '</span>';
+        '<div class="ai-cie-bar-wrap"><div class="ai-cie-bar" style="height:' + (pct * 0.52) + 'px;"></div></div>' +
+        '<span class="ai-cie-val">' + item.value + '</span>' +
+        '<span class="ai-cie-key">' + item.key + ' /' + item.max + '</span>';
       cieEl.appendChild(col);
     });
 
-    var attEl = document.getElementById("drawer-att-history");
+    var attEl = document.getElementById("ai-d-history");
     attEl.innerHTML = "";
     if (!rec.attendance_history || rec.attendance_history.length === 0) {
-      attEl.innerHTML = '<span class="muted" style="font-size:13px;">No conducted classes recorded yet.</span>';
+      attEl.innerHTML = '<span class="ai-muted">No conducted classes recorded yet.</span>';
     } else {
       rec.attendance_history.forEach(function(h) {
         var chip = document.createElement("span");
-        chip.className = "att-chip " + (h.status === "Present" ? "att-chip-present" : (h.status === "Absent" ? "att-chip-absent" : ""));
+        chip.className = "ai-h-chip " + (h.status === "Present" ? "is-p" : (h.status === "Absent" ? "is-a" : ""));
         chip.textContent = h.date + " " + h.period + ": " + h.status;
         attEl.appendChild(chip);
       });
@@ -539,16 +1056,11 @@ document.addEventListener("DOMContentLoaded", function() {
   }
 
   document.querySelectorAll(".view-risk-details-btn").forEach(function(btn) {
-    btn.addEventListener("click", function() {
-      openDrawer(byId[btn.dataset.recordId]);
-    });
+    btn.addEventListener("click", function() { openDrawer(byId[btn.dataset.recordId]); });
   });
-
   if (closeBtn) closeBtn.addEventListener("click", closeDrawer);
   if (overlay) {
-    overlay.addEventListener("click", function(e) {
-      if (e.target === overlay) closeDrawer();
-    });
+    overlay.addEventListener("click", function(e) { if (e.target === overlay) closeDrawer(); });
   }
 });
 </script>
