@@ -69,9 +69,8 @@ class Booklet:
         footer.text = (
             "PRINT SAMPLE"
             if self.snapshot["register"]["id"] == "synthetic-register"
-            else f"Through {self.snapshot['export_date']} / Revision {self.snapshot['source_revision']}"
+            else ""
         )
-        footer.text += " / DRAFT" if self.snapshot["draft"] else ""
         footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
         for run in footer.runs:
             run.font.size = Pt(7)

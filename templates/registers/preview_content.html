@@ -313,14 +313,6 @@
               <div>Signature of Principal</div>
             </div>
           {% endif %}
-
-          <div class="sheet-footer">
-            <span>Faculty Attendance Register</span>
-            <span>•</span>
-            <span>Export Through: {{ preview_data.export_date }}</span>
-            <span>•</span>
-            <span>Revision {{ preview_data.source_revision }} {% if preview_data.draft %}(DRAFT){% else %}(FINAL){% endif %}</span>
-          </div>
         </div>
       </div>
     {% endfor %}
