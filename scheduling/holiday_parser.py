@@ -47,6 +47,8 @@ NON_HOLIDAY_ACTIVITY_KEYWORDS = (
     "TIME TABLE",
     "TIMETABLE",
     "TIME TAH",
+    "LIME TAH",
+    "TAHJE",
     "FEED BACK",
     "FEEDBACK",
     "LAST WORKING",
@@ -195,9 +197,10 @@ def _parse_calendar_grid_words(
 
         for cluster in cell_clusters:
             ctext = " ".join(w["text"] for w in cluster).upper().strip()
-            # Match e.g. "14 H", "14M", "19 DH", "19 DII", "21 DB", "19*DH", "2 H", "5 H", "25 H", "10 H"
-            m_dh = re.match(r"^(\d{1,2})\s*\*?\s*(?:DH|DII|DB)\b", ctext)
-            m_h = re.match(r"^(\d{1,2})\s*\*?\s*(?:H|M|HE)\b", ctext)
+            # Match DH variants: "19 DH", "19 DII", "21 DB", "19*DH", "3 D11", "17 OH"
+            m_dh = re.search(r"\b(\d{1,2})\s*\*?\s*(?:DH|DII|DB|D11|D\|I|OH)\b", ctext)
+            # Match H variants: "14 H", "14M", "20 II", "10 11", "5 N", "25 HE"
+            m_h = re.search(r"\b(\d{1,2})\s*\*?\s*(?:H|M|HE|II|11|N)\b", ctext)
             if m_dh:
                 d_obj = _resolve_date(int(m_dh.group(1)))
                 if d_obj and d_obj not in found:
@@ -226,14 +229,14 @@ def _parse_calendar_grid_words(
             for sl in sub_lines:
                 sl["words"].sort(key=lambda w: w["x"])
                 line_txt = " ".join(w["text"] for w in sl["words"]).strip()
-                line_txt = re.sub(r"^IO\b", "10", line_txt)
+                line_txt = re.sub(r"^(?:IO|I0|1O)\b", "10", line_txt)
+                line_txt = re.sub(r"^2O\b", "20", line_txt)
                 up_line = line_txt.upper()
                 if any(kw in up_line for kw in NON_HOLIDAY_ACTIVITY_KEYWORDS):
                     continue
-                m_act = re.match(r"^(\d{1,2})\s*[-–—.:•]+\s*(.+)$", line_txt)
-                if m_act:
+                for m_act in re.finditer(r"(\d{1,2})\s*[-–—.:•]+\s*([A-Za-z][A-Za-z\s&.,]+)", line_txt):
                     day_num = int(m_act.group(1))
-                    reason = _clean_activity_reason(line_txt)
+                    reason = _clean_activity_reason(m_act.group(2))
                     d_obj = _resolve_date(day_num)
                     if d_obj and len(reason) >= 3:
                         found[d_obj] = reason
@@ -316,7 +319,19 @@ def parse_holidays_from_image(
     else:
         orig_img = Image.open(file_bytes_or_stream)
 
-    pil_img = _preprocess_image_for_ocr(orig_img)
+    from PIL import ImageEnhance, ImageFilter, ImageOps
+
+    # 3x upscale for calendar tables so small H/DH markers and Activities text are crystal clear
+    img = ImageOps.exif_transpose(orig_img)
+    img = ImageOps.grayscale(img)
+    img = ImageOps.autocontrast(img, cutoff=1)
+    if img.width < 2200:
+        scale = 3 if img.width < 1100 else 2
+        img = img.resize((img.width * scale, img.height * scale), Image.Resampling.LANCZOS)
+    img = ImageEnhance.Contrast(img).enhance(1.45)
+    img = img.filter(ImageFilter.SHARPEN)
+    pil_img = img.convert("RGBA")
+
     raw_text = ""
     words_data: List[Dict[str, Any]] = []
 
@@ -327,33 +342,61 @@ def parse_holidays_from_image(
         from winrt.windows.storage.streams import DataWriter
         from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat
 
-        writer = DataWriter()
-        writer.write_bytes(pil_img.tobytes())
-        sb = SoftwareBitmap.create_copy_from_buffer(
-            writer.detach_buffer(), BitmapPixelFormat.RGBA8, pil_img.width, pil_img.height
-        )
-        engine = OcrEngine.try_create_from_language(Language("en"))
+        def _ocr_pil(target_img):
+            w_buf = DataWriter()
+            w_buf.write_bytes(target_img.tobytes())
+            sb = SoftwareBitmap.create_copy_from_buffer(
+                w_buf.detach_buffer(), BitmapPixelFormat.RGBA8, target_img.width, target_img.height
+            )
+            eng = OcrEngine.try_create_from_language(Language("en"))
 
-        async def run_ocr():
-            return await engine.recognize_async(sb)
+            async def _run():
+                return await eng.recognize_async(sb)
 
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop and loop.is_running():
+                import concurrent.futures
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    return pool.submit(lambda: asyncio.run(_run())).result()
+            return asyncio.run(_run())
 
-        if loop and loop.is_running():
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                ocr_res = pool.submit(lambda: asyncio.run(run_ocr())).result()
-        else:
-            ocr_res = asyncio.run(run_ocr())
-
+        ocr_res = _ocr_pil(pil_img)
         raw_text = ocr_res.text or ""
         for line in ocr_res.lines:
             for w in line.words:
                 r = w.bounding_rect
                 words_data.append({"text": w.text, "x": r.x, "y": r.y, "w": r.width, "h": r.height})
+
+        # Second dedicated high-contrast pass on the Mon..Sat day grid + Activities strip
+        if words_data and ("CALENDAR" in raw_text.upper() or "WEEK" in raw_text.upper()):
+            crop_x0 = int(pil_img.width * 0.18)
+            crop_y0 = int(pil_img.height * 0.15)
+            crop_x1 = int(pil_img.width * 0.98)
+            crop_y1 = int(pil_img.height * 0.72)
+            grid_crop = pil_img.crop((crop_x0, crop_y0, crop_x1, crop_y1))
+            grid_crop = ImageEnhance.Contrast(grid_crop.convert("L")).enhance(1.3).convert("RGBA")
+            crop_res = _ocr_pil(grid_crop)
+            crop_words = []
+            for line in crop_res.lines:
+                for w in line.words:
+                    r = w.bounding_rect
+                    crop_words.append({
+                        "text": w.text,
+                        "x": r.x + crop_x0,
+                        "y": r.y + crop_y0,
+                        "w": r.width,
+                        "h": r.height,
+                    })
+            if crop_words:
+                # Merge any newly discovered tokens from the cropped pass
+                existing_boxes = {(int(w["x"] / 15), int(w["y"] / 15)) for w in words_data}
+                for cw in crop_words:
+                    key = (int(cw["x"] / 15), int(cw["y"] / 15))
+                    if key not in existing_boxes:
+                        words_data.append(cw)
 
     holidays: List[Dict[str, str]] = []
     if words_data and ("CALENDAR" in raw_text.upper() or "WEEK" in raw_text.upper()):
