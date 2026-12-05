@@ -44,13 +44,13 @@
           <td class="sticky-col col-sl" style="text-align: center;">{{ student.serial_number }}</td>
           <td class="sticky-col col-usn"><code>{{ student.usn }}</code></td>
           <th scope="row" class="sticky-col col-name">{{ student.name }}</th>
-          {% for sess,value in cell_pairs %}
+          {% for sess,value,is_blocked in cell_pairs %}
           <td
-            class="reg-cell {% if value == 'A' %}absence-cell{% elif value == '—' %}na-cell{% elif value %}present-cell{% endif %} {% if sess.date <= today and value != '—' and not register.archived_at %}editable-reg-cell{% endif %}"
+            class="reg-cell {% if value == 'A' %}absence-cell{% elif value == '—' %}na-cell{% elif value %}present-cell{% endif %} {% if not is_blocked and sess.date <= today and value != '—' and not register.archived_at %}editable-reg-cell{% endif %}"
             data-session-id="{{ sess.pk }}"
             data-student-id="{{ student.pk }}"
             data-status="{% if value == 'A' %}absent{% elif value == '—' %}not_applicable{% elif value %}present{% else %}unmarked{% endif %}"
-            title="{% if sess.date <= today and value != '—' %}Click to cycle: Present → Absent → Unmarked{% else %}{{ sess.date|date:'d M' }} P{{ sess.period }}{% endif %}"
+            title="{% if is_blocked %}Attendance disabled on Sunday / Holiday{% elif sess.date <= today and value != '—' %}Click to cycle: Present → Absent → Unmarked{% else %}{{ sess.date|date:'d M' }} P{{ sess.period }}{% endif %}"
           >{{ value }}</td>
           {% endfor %}
           <td class="col-total reg-row-total"><strong>{{ summary.attended }}</strong>/{{ summary.eligible }}</td>

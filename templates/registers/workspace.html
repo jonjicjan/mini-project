@@ -1085,11 +1085,12 @@ document.addEventListener("DOMContentLoaded", function() {
         <input id="any_day_end" name="end_time" type="time" value="{% if selected %}{{ selected.end_time|time:'H:i' }}{% elif attendance_tt_slots %}{{ attendance_tt_slots.0.end }}{% else %}10:00{% endif %}" required>
       </div>
       <div style="flex: 1; min-width: 150px;">
-        <label for="any_day_reason" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Note / Holiday Exception (optional)</label>
-        <input id="any_day_reason" name="exception_reason" type="text" placeholder="Optional note or holiday reason">
+        <label for="any_day_reason" style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px;">Note (optional)</label>
+        <input id="any_day_reason" name="exception_reason" type="text" placeholder="Optional note">
       </div>
-      <button class="button primary" name="action" value="open_or_create_session" type="submit">Open / Mark Day</button>
+      <button id="any-day-submit-btn" class="button primary" name="action" value="open_or_create_session" type="submit">Open / Mark Day</button>
     </form>
+    <div id="any-day-block-warning" style="display: none; margin-top: 10px; padding: 8px 12px; border-radius: 6px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-size: 13px; font-weight: 600;"></div>
   </div>
   {% endif %}
 
@@ -1111,10 +1112,16 @@ document.addEventListener("DOMContentLoaded", function() {
   </form>
   {% endif %}
 </section>
+<script id="att-holiday-dates" type="application/json">{{ holiday_dates_json|default:"{}"|safe }}</script>
 <script>
 document.addEventListener("DOMContentLoaded", function() {
   var dateInput = document.getElementById("any_day_date");
   var presetBtns = document.querySelectorAll(".att-day-preset-btn");
+  var holidayMapEl = document.getElementById("att-holiday-dates");
+  var holidayMap = holidayMapEl ? JSON.parse(holidayMapEl.textContent || "{}") : {};
+  var blockWarn = document.getElementById("any-day-block-warning");
+  var submitBtn = document.getElementById("any-day-submit-btn");
+
   function highlightDayPresets() {
     if (!dateInput || !dateInput.value) return;
     var parts = dateInput.value.split("-");
@@ -1127,6 +1134,23 @@ document.addEventListener("DOMContentLoaded", function() {
       btn.style.background = isMatch ? "rgba(37, 99, 235, 0.1)" : "";
       btn.style.fontWeight = isMatch ? "700" : "";
     });
+
+    var holReason = holidayMap[dateInput.value];
+    var isSunday = d.getDay() === 0;
+    if (blockWarn && submitBtn) {
+      if (isSunday) {
+        blockWarn.textContent = "Selected date is a Sunday. Attendance cannot be recorded on Sundays.";
+        blockWarn.style.display = "block";
+        submitBtn.disabled = true;
+      } else if (holReason) {
+        blockWarn.textContent = "Selected date is a declared Holiday (" + holReason + "). Attendance is disabled.";
+        blockWarn.style.display = "block";
+        submitBtn.disabled = true;
+      } else {
+        blockWarn.style.display = "none";
+        submitBtn.disabled = false;
+      }
+    }
   }
   if (dateInput) {
     dateInput.addEventListener("change", highlightDayPresets);
@@ -1248,7 +1272,11 @@ document.addEventListener("DOMContentLoaded", function() {
       </table>
     </div>
 
-    {% if not register.archived_at %}
+    {% if selected_is_blocked %}
+    <div class="notice error" style="margin-top: 12px;">
+      <div class="notice-body"><strong>Attendance Disabled:</strong> This session falls on a {{ selected_block_reason }}. Attendance cannot be recorded on Sundays or declared holidays.</div>
+    </div>
+    {% elif not register.archived_at %}
     <div class="form-actions">
       <button class="button secondary" name="action" value="save_attendance" type="submit">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>

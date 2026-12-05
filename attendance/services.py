@@ -27,6 +27,15 @@ def save_attendance(
             raise DomainError(
                 "Attendance can only be recorded for a non-cancelled class dated today or earlier."
             )
+        if session.date.weekday() == 6:
+            raise DomainError("Attendance cannot be recorded on a Sunday.")
+        holiday = register.holidays.filter(
+            start_date__lte=session.date, end_date__gte=session.date
+        ).first()
+        if holiday:
+            raise DomainError(
+                f"Attendance cannot be recorded on a declared holiday ({holiday.reason})."
+            )
         if not isinstance(cells, list) or len(cells) > 2000:
             raise DomainError("Invalid attendance batch.")
         students = {str(s.pk): s for s in register.students.all()}

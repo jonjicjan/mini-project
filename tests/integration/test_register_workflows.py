@@ -970,6 +970,97 @@ def test_holiday_image_and_text_upload_and_batch_apply(client, faculty, register
     assert register.holidays.count() == 2
 
 
+def test_sunday_and_holiday_attendance_blocked(client, faculty, register):
+    import json
+
+    client.force_login(faculty)
+    apply_paste(
+        faculty,
+        register.pk,
+        table="students",
+        rows=[{"usn": "1KS24AI020", "name": "Test Student", "eligible_from": date(2026, 9, 1)}],
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    student = register.students.get(usn="1KS24AI020")
+    register.refresh_from_db()
+
+    # Declare 2026-09-14 (Monday) as a holiday
+    save_holiday(
+        faculty,
+        register.pk,
+        values={"start_date": date(2026, 9, 14), "end_date": date(2026, 9, 14), "reason": "Ganesha Chaturthi"},
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    register.refresh_from_db()
+
+    # 1. open_or_create_session rejects Sunday (2026-09-13)
+    resp_sun = client.post(
+        reverse("register-workspace", args=[register.pk, "attendance"]),
+        {
+            "action": "open_or_create_session",
+            "scheduled_date": "2026-09-13",
+            "period": "1",
+            "start_time": "08:30",
+            "end_time": "09:25",
+            "expected_revision": register.revision,
+            "request_id": str(uuid.uuid4()),
+        },
+    )
+    assert resp_sun.status_code == 422
+    assert "Sunday" in resp_sun.content.decode()
+
+    # 2. open_or_create_session rejects declared Holiday (2026-09-14)
+    resp_hol = client.post(
+        reverse("register-workspace", args=[register.pk, "attendance"]),
+        {
+            "action": "open_or_create_session",
+            "scheduled_date": "2026-09-14",
+            "period": "1",
+            "start_time": "08:30",
+            "end_time": "09:25",
+            "expected_revision": register.revision,
+            "request_id": str(uuid.uuid4()),
+        },
+    )
+    assert resp_hol.status_code == 422
+    assert "holiday" in resp_hol.content.decode().lower()
+
+    # 3. Even if a session existed prior to declaring a holiday, save_attendance & matrix toggle reject it
+    sess = add_session(faculty, register, scheduled_date=date(2026, 9, 15))
+    register.refresh_from_db()
+    save_holiday(
+        faculty,
+        register.pk,
+        values={"start_date": date(2026, 9, 15), "end_date": date(2026, 9, 15), "reason": "Bandh"},
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    register.refresh_from_db()
+
+    with pytest.raises(DomainError, match="holiday"):
+        save_attendance(
+            faculty,
+            register.pk,
+            session_id=sess.pk,
+            cells=[{"enrollment_id": str(student.pk), "status": "present"}],
+            complete=True,
+            expected_revision=register.revision,
+            request_id=uuid.uuid4(),
+        )
+
+    toggle_url = reverse("attendance-toggle-cell", args=[register.pk])
+    resp_tog = client.post(
+        toggle_url,
+        data=json.dumps({"session_id": str(sess.pk), "enrollment_id": str(student.pk), "status": "toggle"}),
+        content_type="application/json",
+    )
+    assert resp_tog.status_code == 422
+    assert "holiday" in resp_tog.json()["message"].lower()
+
+
+
 
 
 

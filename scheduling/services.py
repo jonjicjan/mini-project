@@ -237,7 +237,7 @@ def preview_rebuild(register, *, effective_from):
     slots = []
     day = max(register.term_start, effective_from, today)
     while day <= register.term_end:
-        if not any(h.start_date <= day <= h.end_date for h in holidays):
+        if day.weekday() != 6 and not any(h.start_date <= day <= h.end_date for h in holidays):
             for entry in entries:
                 if (
                     entry.weekday == day.weekday()

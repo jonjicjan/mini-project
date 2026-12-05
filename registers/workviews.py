@@ -268,6 +268,15 @@ def workspace(request, register_id, tab):
                 from datetime import time as dt_time
 
                 target_date = parse_date(request.POST.get("scheduled_date"))
+                if target_date.weekday() == 6:
+                    raise DomainError("Attendance cannot be marked on a Sunday.")
+                holiday = register.holidays.filter(
+                    start_date__lte=target_date, end_date__gte=target_date
+                ).first()
+                if holiday:
+                    raise DomainError(
+                        f"Attendance cannot be marked on a declared holiday ({holiday.reason})."
+                    )
                 period_val = (request.POST.get("period") or "1").strip()
                 st_val = dt_time.fromisoformat(request.POST.get("start_time", "09:00"))
                 et_val = dt_time.fromisoformat(request.POST.get("end_time", "10:00"))
@@ -527,6 +536,19 @@ def workspace(request, register_id, tab):
                 session__register=register, session__status="planned"
             )
         } if sessions else {}
+        holidays_list = list(register.holidays.all())
+        holiday_map = {}
+        for h in holidays_list:
+            cur_d = h.start_date
+            from datetime import timedelta as _td
+            while cur_d <= h.end_date:
+                holiday_map[cur_d.isoformat()] = h.reason
+                cur_d += _td(days=1)
+        context["holiday_dates_json"] = json.dumps(holiday_map)
+
+        def _is_blocked_day(d):
+            return d.weekday() == 6 or d.isoformat() in holiday_map
+
         grid_rows = []
         for student in register.students.all():
             row_cells = []
@@ -540,7 +562,7 @@ def workspace(request, register_id, tab):
                     else:
                         st_status = planned_entries.get((student.pk, s.pk), "unmarked")
                         val = "P" if st_status == "present" else ("A" if st_status == "absent" else "")
-                row_cells.append((s, val))
+                row_cells.append((s, val, _is_blocked_day(s.date)))
             grid_rows.append((student, row_cells, st_summary))
         context["grid_rows"] = grid_rows
         context["sessions"] = sessions
@@ -563,6 +585,12 @@ def workspace(request, register_id, tab):
             else (sessions[-1] if sessions else None)
         )
         context["selected"] = selected
+        context["selected_is_blocked"] = _is_blocked_day(selected.date) if selected else False
+        context["selected_block_reason"] = (
+            "Sunday"
+            if (selected and selected.date.weekday() == 6)
+            else (holiday_map.get(selected.date.isoformat(), "") if selected else "")
+        )
         context["attendance_rows"] = []
         if selected:
             existing = {e.enrollment_id: e.status for e in selected.attendance.all()}
