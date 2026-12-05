@@ -92,12 +92,17 @@ def prepare_booklet_preview(snapshot: dict) -> dict:
                 else:
                     display_vals = []
 
+                row_cell_pairs = [
+                    {"session_id": s.get("id", ""), "val": st_cells.get(s.get("id", ""), "")}
+                    for s in selected_sessions
+                ]
                 student_rows.append({
                     "id": st_id,
                     "serial": st["serial"],
                     "usn": st["usn"],
                     "name": st["name"],
                     "cells": row_cells,
+                    "cell_pairs": row_cell_pairs,
                     "assessments": display_vals,
                 })
             else:
@@ -107,6 +112,7 @@ def prepare_booklet_preview(snapshot: dict) -> dict:
                     "usn": "",
                     "name": "",
                     "cells": ["" for _ in selected_sessions],
+                    "cell_pairs": [{"session_id": "", "val": ""} for _ in selected_sessions],
                     "assessments": ["" for _ in range(13)] if leaf.kind == "assessment" else [],
                 })
 
@@ -151,6 +157,7 @@ def prepare_booklet_preview(snapshot: dict) -> dict:
             "col_present": col_present,
             "col_absent": col_absent,
             "assessment_headers": assessment_headers,
+            "maxima": assessments_data.get("maxima", {}),
         })
         page_num += 1
 

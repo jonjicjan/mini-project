@@ -967,10 +967,24 @@ def save_preview_edits(request, register_id):
         reg_updates = body.get("register", {})
         lesson_updates = body.get("lessons", [])
         student_updates = body.get("students", [])
+        att_updates = body.get("attendance", [])
+        mark_updates = body.get("marks", [])
         export_word = bool(body.get("export_word", False))
         through_str = body.get("through")
     except Exception:
         return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    def _parse_preview_date(val):
+        val = (val or "").strip()
+        if not val:
+            return None
+        from datetime import datetime
+        for fmt in ("%d/%m/%y", "%d/%m/%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(val, fmt).date()
+            except ValueError:
+                continue
+        return parse_date(val)
 
     def apply_preview_changes(r):
         editable_reg = {"academic_year", "branch", "semester", "section", "subject_code", "subject_name", "faculty_name"}
@@ -987,17 +1001,21 @@ def save_preview_edits(request, register_id):
 
         for item in (lesson_updates or []):
             lid = item.get("id")
-            if not lid:
-                continue
-            lesson = r.lessons.filter(pk=lid).first()
+            lesson = r.lessons.filter(pk=lid).first() if lid else None
+            if not lesson and item.get("number") and (item.get("topic") or "").strip():
+                lesson = LessonPlanRow(register=r, original_number=int(item["number"]), topic=item["topic"].strip())
             if not lesson:
                 continue
             if "topic" in item:
                 lesson.topic = (item["topic"] or "").strip()
             if "remarks" in item:
                 lesson.remarks = (item["remarks"] or "").strip()
+            if "planned_date" in item:
+                lesson.original_date = _parse_preview_date(item["planned_date"])
+            if "execution_date" in item:
+                lesson.reported_execution_date = _parse_preview_date(item["execution_date"])
             lesson.revision += 1
-            lesson.save(update_fields=["topic", "remarks", "revision"])
+            lesson.save()
 
         for item in (student_updates or []):
             sid = item.get("id")
@@ -1018,11 +1036,50 @@ def save_preview_edits(request, register_id):
             request.user,
             register.pk,
             action="save_preview_edits",
-            values={"register": reg_updates, "lessons": len(lesson_updates), "students": len(student_updates)},
+            values={
+                "register": reg_updates,
+                "lessons": len(lesson_updates),
+                "students": len(student_updates),
+                "attendance": len(att_updates),
+                "marks": len(mark_updates),
+            },
             change=apply_preview_changes,
             expected_revision=register.revision,
             request_id=uuid.uuid4(),
         )
+
+        # Apply attendance cell edits via save_attendance
+        if att_updates:
+            by_sess = {}
+            for item in att_updates:
+                sid = str(item.get("session_id") or "")
+                eid = str(item.get("enrollment_id") or "")
+                st = item.get("status")
+                if sid and eid and st in ("present", "absent", "unmarked"):
+                    by_sess.setdefault(sid, []).append({"enrollment_id": eid, "status": st})
+            for sid, cells in by_sess.items():
+                register.refresh_from_db()
+                save_attendance(
+                    request.user,
+                    register.pk,
+                    session_id=sid,
+                    cells=cells,
+                    complete=False,
+                    expected_revision=register.revision,
+                    request_id=uuid.uuid4(),
+                )
+
+        # Apply assessment mark edits via save_marks
+        if mark_updates:
+            register.refresh_from_db()
+            save_marks(
+                request.user,
+                register.pk,
+                rows=mark_updates,
+                expected_revision=register.revision,
+                request_id=uuid.uuid4(),
+            )
+
         register.refresh_from_db()
         download_url = None
         if export_word:
@@ -1142,10 +1199,24 @@ def save_preview_edits(request, register_id):
         reg_updates = body.get("register", {})
         lesson_updates = body.get("lessons", [])
         student_updates = body.get("students", [])
+        att_updates = body.get("attendance", [])
+        mark_updates = body.get("marks", [])
         export_word = bool(body.get("export_word", False))
         through_str = body.get("through")
     except Exception:
         return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    def _parse_preview_date(val):
+        val = (val or "").strip()
+        if not val:
+            return None
+        from datetime import datetime
+        for fmt in ("%d/%m/%y", "%d/%m/%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(val, fmt).date()
+            except ValueError:
+                continue
+        return parse_date(val)
 
     def apply_preview_changes(r):
         editable_reg = {"academic_year", "branch", "semester", "section", "subject_code", "subject_name", "faculty_name"}
@@ -1162,17 +1233,21 @@ def save_preview_edits(request, register_id):
 
         for item in (lesson_updates or []):
             lid = item.get("id")
-            if not lid:
-                continue
-            lesson = r.lessons.filter(pk=lid).first()
+            lesson = r.lessons.filter(pk=lid).first() if lid else None
+            if not lesson and item.get("number") and (item.get("topic") or "").strip():
+                lesson = LessonPlanRow(register=r, original_number=int(item["number"]), topic=item["topic"].strip())
             if not lesson:
                 continue
             if "topic" in item:
                 lesson.topic = (item["topic"] or "").strip()
             if "remarks" in item:
                 lesson.remarks = (item["remarks"] or "").strip()
+            if "planned_date" in item:
+                lesson.original_date = _parse_preview_date(item["planned_date"])
+            if "execution_date" in item:
+                lesson.reported_execution_date = _parse_preview_date(item["execution_date"])
             lesson.revision += 1
-            lesson.save(update_fields=["topic", "remarks", "revision"])
+            lesson.save()
 
         for item in (student_updates or []):
             sid = item.get("id")
@@ -1193,11 +1268,50 @@ def save_preview_edits(request, register_id):
             request.user,
             register.pk,
             action="save_preview_edits",
-            values={"register": reg_updates, "lessons": len(lesson_updates), "students": len(student_updates)},
+            values={
+                "register": reg_updates,
+                "lessons": len(lesson_updates),
+                "students": len(student_updates),
+                "attendance": len(att_updates),
+                "marks": len(mark_updates),
+            },
             change=apply_preview_changes,
             expected_revision=register.revision,
             request_id=uuid.uuid4(),
         )
+
+        # Apply attendance cell edits via save_attendance
+        if att_updates:
+            by_sess = {}
+            for item in att_updates:
+                sid = str(item.get("session_id") or "")
+                eid = str(item.get("enrollment_id") or "")
+                st = item.get("status")
+                if sid and eid and st in ("present", "absent", "unmarked"):
+                    by_sess.setdefault(sid, []).append({"enrollment_id": eid, "status": st})
+            for sid, cells in by_sess.items():
+                register.refresh_from_db()
+                save_attendance(
+                    request.user,
+                    register.pk,
+                    session_id=sid,
+                    cells=cells,
+                    complete=False,
+                    expected_revision=register.revision,
+                    request_id=uuid.uuid4(),
+                )
+
+        # Apply assessment mark edits via save_marks
+        if mark_updates:
+            register.refresh_from_db()
+            save_marks(
+                request.user,
+                register.pk,
+                rows=mark_updates,
+                expected_revision=register.revision,
+                request_id=uuid.uuid4(),
+            )
+
         register.refresh_from_db()
         download_url = None
         if export_word:

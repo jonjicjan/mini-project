@@ -129,10 +129,10 @@
                 {% for row in page.rows %}
                 <tr>
                   <td style="text-align: center; font-weight: bold;">{{ row.number }}</td>
-                  <td style="text-align: left;" class="{% if row.id %}preview-editable{% endif %}" {% if row.id %}data-edit-lesson-id="{{ row.id }}" data-edit-lesson-field="topic"{% endif %}>{{ row.topic }}</td>
-                  <td style="text-align: center;">{{ row.planned_date }}</td>
-                  <td style="text-align: center;">{{ row.execution_date }}</td>
-                  <td style="text-align: left;" class="{% if row.id %}preview-editable{% endif %}" {% if row.id %}data-edit-lesson-id="{{ row.id }}" data-edit-lesson-field="remarks"{% endif %}>{{ row.remarks }}</td>
+                  <td style="text-align: left;" class="preview-editable" data-edit-lesson-id="{{ row.id }}" data-edit-lesson-num="{{ row.number }}" data-edit-lesson-field="topic">{{ row.topic }}</td>
+                  <td style="text-align: center;" class="preview-editable" data-edit-lesson-id="{{ row.id }}" data-edit-lesson-num="{{ row.number }}" data-edit-lesson-field="planned_date">{{ row.planned_date }}</td>
+                  <td style="text-align: center;" class="preview-editable" data-edit-lesson-id="{{ row.id }}" data-edit-lesson-num="{{ row.number }}" data-edit-lesson-field="execution_date">{{ row.execution_date }}</td>
+                  <td style="text-align: left;" class="preview-editable" data-edit-lesson-id="{{ row.id }}" data-edit-lesson-num="{{ row.number }}" data-edit-lesson-field="remarks">{{ row.remarks }}</td>
                 </tr>
                 {% endfor %}
               </tbody>
@@ -150,8 +150,8 @@
             <!-- ATTENDANCE / ASSESSMENT SHEET -->
             <div class="meta-band compact">
               <div class="band-details">
-                <span>{{ preview_data.register.academic_year }} &nbsp;|&nbsp; Sem {{ preview_data.register.semester }} ({{ preview_data.register.section }}) &nbsp;|&nbsp; {{ preview_data.register.branch }}</span>
-                <span>{{ preview_data.register.subject_code }} · {{ preview_data.register.subject_name }}</span>
+                <span><span class="preview-editable" data-edit-reg="academic_year">{{ preview_data.register.academic_year }}</span> &nbsp;|&nbsp; Sem <span class="preview-editable" data-edit-reg="semester">{{ preview_data.register.semester }}</span> (<span class="preview-editable" data-edit-reg="section">{{ preview_data.register.section }}</span>) &nbsp;|&nbsp; <span class="preview-editable" data-edit-reg="branch">{{ preview_data.register.branch }}</span></span>
+                <span><span class="preview-editable" data-edit-reg="subject_code">{{ preview_data.register.subject_code }}</span> · <span class="preview-editable" data-edit-reg="subject_name">{{ preview_data.register.subject_name }}</span></span>
                 <span class="badge-block">Students {{ page.student_start }} to {{ page.student_end }}</span>
               </div>
             </div>
@@ -217,20 +217,31 @@
 
                 <tbody>
                   {% for srow in page.student_rows %}
-                  <tr>
+                  <tr data-assess-usn="{{ srow.usn }}" data-assign-max="{{ page.maxima.assignment|default:'25' }}" data-test-max="{{ page.maxima.test|default:'25' }}" data-a1-max="{{ page.maxima.A1|default:'25' }}" data-a2-max="{{ page.maxima.A2|default:'25' }}" data-a3-max="{{ page.maxima.A3|default:'25' }}" data-t1-max="{{ page.maxima.T1|default:'25' }}" data-t2-max="{{ page.maxima.T2|default:'25' }}" data-t3-max="{{ page.maxima.T3|default:'25' }}">
                     {% if page.kind == 'roster' %}
                     <td style="text-align: center; font-weight: 600;">{{ srow.serial }}</td>
                     <td class="usn-cell {% if srow.id %}preview-editable{% endif %}" {% if srow.id %}data-edit-student-id="{{ srow.id }}" data-edit-student-field="usn"{% endif %}>{{ srow.usn }}</td>
                     <td class="name-cell {% if srow.id %}preview-editable{% endif %}" {% if srow.id %}data-edit-student-id="{{ srow.id }}" data-edit-student-field="name"{% endif %}>{{ srow.name }}</td>
                     {% endif %}
 
-                    {% for c in srow.cells %}
-                    <td class="att-cell {% if c == 'A' %}absence-mark{% endif %}">{{ c }}</td>
+                    {% for cp in srow.cell_pairs %}
+                    <td class="att-cell {% if cp.val == 'A' %}absence-mark{% endif %} {% if srow.id and cp.session_id and cp.val != '-' and cp.val != '—' %}preview-att-editable{% endif %}"
+                        {% if srow.id and cp.session_id %}data-att-student="{{ srow.id }}" data-att-session="{{ cp.session_id }}" data-att-status="{% if cp.val == 'A' %}absent{% elif cp.val == '-' or cp.val == '—' %}na{% elif cp.val %}present{% else %}unmarked{% endif %}"{% endif %}>{{ cp.val }}</td>
                     {% endfor %}
 
                     {% if page.kind == 'assessment' %}
                       {% for val in srow.assessments %}
-                      <td class="assess-val-cell {% if val == 'AB' %}absence-mark{% endif %}">{{ val }}</td>
+                      <td class="assess-val-cell {% if val == 'AB' %}absence-mark{% endif %} {% if srow.usn and forloop.counter0 in '0,1,2,5,7,9' %}{% endif %}{% if srow.usn %}{% if forloop.counter0 == 0 or forloop.counter0 == 1 or forloop.counter0 == 2 or forloop.counter0 == 5 or forloop.counter0 == 7 or forloop.counter0 == 9 %}preview-editable preview-mark-cell{% endif %}{% endif %}"
+                          data-mark-idx="{{ forloop.counter0 }}"
+                          {% if srow.usn %}
+                            {% if forloop.counter0 == 0 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="A1"
+                            {% elif forloop.counter0 == 1 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="A2"
+                            {% elif forloop.counter0 == 2 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="A3"
+                            {% elif forloop.counter0 == 5 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="T1"
+                            {% elif forloop.counter0 == 7 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="T2"
+                            {% elif forloop.counter0 == 9 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="T3"
+                            {% endif %}
+                          {% endif %}>{{ val }}</td>
                       {% endfor %}
                     {% endif %}
                   </tr>
@@ -342,7 +353,15 @@
     outline: 2px solid #2563eb;
     background: #fff;
   }
-  .preview-editable.preview-dirty {
+  .preview-edit-active .preview-att-editable {
+    outline: 1.5px dashed #10b981;
+    outline-offset: -1px;
+    cursor: pointer;
+  }
+  .preview-edit-active .preview-att-editable:hover {
+    background: #e0f2fe !important;
+  }
+  .preview-editable.preview-dirty, .preview-att-editable.preview-dirty {
     background: #fef3c7 !important;
     outline-color: #d97706 !important;
   }
@@ -359,17 +378,101 @@ document.addEventListener("DOMContentLoaded", function() {
   var editMode = false;
   var saveUrl = "{% url 'preview-save-edits' register.pk %}";
   var editables = Array.prototype.slice.call(document.querySelectorAll(".preview-editable"));
+  var attCells = Array.prototype.slice.call(document.querySelectorAll(".preview-att-editable"));
+  var pendingAtt = {};
 
   function getCookie(name) {
     var v = document.cookie.match("(^|;) ?" + name + "=([^;]*)(;|$)");
     return v ? v[2] : "";
   }
 
+  function recalcRowMarks(row) {
+    if (!row || !row.dataset.assessUsn) return;
+    var a1Max = parseFloat(row.dataset.a1Max || "25");
+    var a2Max = parseFloat(row.dataset.a2Max || "25");
+    var a3Max = parseFloat(row.dataset.a3Max || "25");
+    var t1Max = parseFloat(row.dataset.t1Max || "25");
+    var t2Max = parseFloat(row.dataset.t2Max || "25");
+    var t3Max = parseFloat(row.dataset.t3Max || "25");
+    var assignWeight = parseFloat(row.dataset.assignMax || "25");
+    var testWeight = parseFloat(row.dataset.testMax || "25");
+
+    function readScore(key, maxVal) {
+      var el = row.querySelector("[data-edit-mark-key='" + key + "']");
+      if (!el) return null;
+      var txt = el.textContent.trim().toUpperCase();
+      if (!txt) return null;
+      if (txt === "AB") return 0;
+      var num = parseFloat(txt);
+      if (isNaN(num) || num < 0 || num > maxVal) return null;
+      return num / maxVal;
+    }
+
+    var aRatios = [readScore("A1", a1Max), readScore("A2", a2Max), readScore("A3", a3Max)];
+    var tRatios = [readScore("T1", t1Max), readScore("T2", t2Max), readScore("T3", t3Max)];
+
+    var aAvg = aRatios.every(function(r) { return r !== null; })
+      ? ((aRatios[0] + aRatios[1] + aRatios[2]) / 3) * assignWeight
+      : null;
+    var tAvg = tRatios.every(function(r) { return r !== null; })
+      ? ((tRatios[0] + tRatios[1] + tRatios[2]) / 3) * testWeight
+      : null;
+
+    var c3 = row.querySelector("[data-mark-idx='3']");
+    var c11 = row.querySelector("[data-mark-idx='11']");
+    var c12 = row.querySelector("[data-mark-idx='12']");
+    if (c3) c3.textContent = aAvg !== null ? parseFloat(aAvg.toFixed(2)) : "";
+    if (c11) c11.textContent = tAvg !== null ? parseFloat(tAvg.toFixed(2)) : "";
+    if (c12) c12.textContent = (aAvg !== null && tAvg !== null) ? Math.round(aAvg + tAvg) : "";
+  }
+
   editables.forEach(function(el) {
     el.dataset.origText = el.textContent.trim();
     el.addEventListener("input", function() {
-      el.classList.toggle("preview-dirty", el.textContent.trim() !== el.dataset.origText);
+      var cur = el.textContent.trim();
+      el.classList.toggle("preview-dirty", cur !== el.dataset.origText);
+
+      // Sync identical register metadata fields across all 12 pages dynamically
+      if (el.dataset.editReg) {
+        var key = el.dataset.editReg;
+        editables.forEach(function(other) {
+          if (other !== el && other.dataset.editReg === key) {
+            other.textContent = el.textContent;
+            other.classList.toggle("preview-dirty", cur !== other.dataset.origText);
+          }
+        });
+      }
+
+      // Live recalculate assessment averages when a mark is edited
+      if (el.dataset.editMarkKey) {
+        recalcRowMarks(el.closest("tr"));
+      }
     });
+  });
+
+  viewport.addEventListener("click", function(e) {
+    if (!editMode) return;
+    var cell = e.target.closest(".preview-att-editable");
+    if (!cell || cell.dataset.attStatus === "na") return;
+    var cur = cell.dataset.attStatus || "unmarked";
+    var next = cur === "unmarked" ? "present" : (cur === "present" ? "absent" : "unmarked");
+    cell.dataset.attStatus = next;
+    cell.classList.remove("absence-mark");
+    if (next === "present") {
+      cell.textContent = "P";
+    } else if (next === "absent") {
+      cell.textContent = "A";
+      cell.classList.add("absence-mark");
+    } else {
+      cell.textContent = "";
+    }
+    cell.classList.add("preview-dirty");
+    var k = cell.dataset.attSession + "|" + cell.dataset.attStudent;
+    pendingAtt[k] = {
+      session_id: cell.dataset.attSession,
+      enrollment_id: cell.dataset.attStudent,
+      status: next
+    };
   });
 
   toggleBtn.addEventListener("click", function() {
@@ -387,6 +490,7 @@ document.addEventListener("DOMContentLoaded", function() {
     var regUpdates = {};
     var lessonMap = {};
     var studentMap = {};
+    var markMap = {};
 
     editables.forEach(function(el) {
       var cur = el.textContent.trim();
@@ -394,14 +498,18 @@ document.addEventListener("DOMContentLoaded", function() {
 
       if (el.dataset.editReg) {
         regUpdates[el.dataset.editReg] = cur;
-      } else if (el.dataset.editLessonId) {
-        var lid = el.dataset.editLessonId;
-        lessonMap[lid] = lessonMap[lid] || { id: lid };
-        lessonMap[lid][el.dataset.editLessonField] = cur;
+      } else if (el.dataset.editLessonField) {
+        var lkey = el.dataset.editLessonId || ("num_" + el.dataset.editLessonNum);
+        lessonMap[lkey] = lessonMap[lkey] || { id: el.dataset.editLessonId || "", number: el.dataset.editLessonNum };
+        lessonMap[lkey][el.dataset.editLessonField] = cur;
       } else if (el.dataset.editStudentId) {
         var sid = el.dataset.editStudentId;
         studentMap[sid] = studentMap[sid] || { id: sid };
         studentMap[sid][el.dataset.editStudentField] = cur;
+      } else if (el.dataset.editMarkUsn) {
+        var usn = el.dataset.editMarkUsn;
+        markMap[usn] = markMap[usn] || { usn: usn };
+        markMap[usn][el.dataset.editMarkKey] = cur === "" ? "CLEAR" : cur;
       }
     });
 
@@ -424,6 +532,8 @@ document.addEventListener("DOMContentLoaded", function() {
           register: regUpdates,
           lessons: Object.values(lessonMap),
           students: Object.values(studentMap),
+          attendance: Object.values(pendingAtt),
+          marks: Object.values(markMap),
           export_word: exportWord,
           through: throughInput ? throughInput.value : ""
         })
