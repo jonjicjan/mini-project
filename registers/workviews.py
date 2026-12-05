@@ -509,7 +509,7 @@ def workspace(request, register_id, tab):
     elif tab == "holidays":
         context["headings"] = ["From", "Until", "Reason"]
         context["rows"] = [
-            ("", [h.start_date, h.end_date, h.reason]) for h in register.holidays.all()
+            (str(h.pk), [h.start_date, h.end_date, h.reason]) for h in register.holidays.all()
         ]
         context["conflicts"] = ScheduleConflict.objects.filter(
             session__register=register, resolved_at__isnull=True
@@ -1004,6 +1004,126 @@ def toggle_attendance_cell(request, register_id):
 @api_login_required
 @never_cache
 @require_http_methods(["POST"])
+def parse_holiday_upload(request, register_id):
+    """Extract holiday dates and reasons from an uploaded Calendar of Events image, PDF, or text."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    from scheduling.holiday_parser import parse_holidays_from_image, parse_holidays_text
+
+    raw_text = request.POST.get("raw_text", "").strip()
+    uploaded_file = request.FILES.get("file")
+
+    if uploaded_file:
+        filename = uploaded_file.name.lower()
+        if filename.endswith(".pdf"):
+            try:
+                extracted = extract_text_from_pdf(uploaded_file)
+                raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Could not read PDF: {e}"}, status=400)
+        elif any(filename.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".webp", ".bmp"]):
+            try:
+                parsed = parse_holidays_from_image(
+                    uploaded_file, term_start=register.term_start, term_end=register.term_end
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "holidays": parsed.get("holidays", []),
+                        "total": parsed.get("total", 0),
+                        "raw_text": parsed.get("raw_text", "")[:2500],
+                    }
+                )
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
+        elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
+            extracted = uploaded_file.read().decode("utf-8", errors="ignore")
+            raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+
+    if not raw_text:
+        return JsonResponse({"status": "error", "message": "Upload a holiday image/PDF or paste holiday text."}, status=400)
+
+    parsed = parse_holidays_text(raw_text, term_start=register.term_start, term_end=register.term_end)
+    return JsonResponse(
+        {
+            "status": "ok",
+            "holidays": parsed.get("holidays", []),
+            "total": parsed.get("total", 0),
+            "raw_text": raw_text[:2500],
+        }
+    )
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
+def apply_holidays_batch(request, register_id):
+    """Save reviewed holidays from the Holiday Reader into the register atomically."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    if register.archived_at:
+        return JsonResponse({"status": "error", "message": "Restore this register before editing holidays."}, status=400)
+
+    try:
+        body = json.loads(request.body)
+        items = body.get("holidays", [])
+        replace_existing = bool(body.get("replace_existing", False))
+    except Exception:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    if not items or not isinstance(items, list):
+        return JsonResponse({"status": "error", "message": "No holidays provided to save."}, status=400)
+
+    saved_count = 0
+    try:
+        if replace_existing:
+            from django.db import transaction
+
+            with transaction.atomic():
+                ScheduleConflict.objects.filter(session__register=register).delete()
+                register.holidays.all().delete()
+                register.revision += 1
+                register.save(update_fields=["revision", "updated_at"])
+
+        for item in items:
+            sd = parse_date(item.get("start_date"))
+            ed = parse_date(item.get("end_date") or item.get("start_date"))
+            reason = (item.get("reason") or "Holiday").strip()
+            if not sd or not ed or ed < sd:
+                continue
+            register.refresh_from_db()
+            save_holiday(
+                request.user,
+                register.pk,
+                values={"start_date": sd, "end_date": ed, "reason": reason},
+                expected_revision=register.revision,
+                request_id=uuid.uuid4(),
+            )
+            saved_count += 1
+
+        messages.success(request, f"Saved {saved_count} holiday(s) to this register.")
+        return JsonResponse(
+            {
+                "status": "ok",
+                "count": saved_count,
+                "redirect": reverse("register-workspace", args=[register.pk, "holidays"]),
+            }
+        )
+    except DomainError as error:
+        return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
 def save_preview_edits(request, register_id):
     """Save inline edits made directly in Print Preview and optionally generate a fresh Word export."""
     try:
@@ -1165,6 +1285,126 @@ def save_preview_edits(request, register_id):
             messages.success(request, "Preview edits saved to database and reflected across the register.")
         redirect_url = reverse("register-workspace", args=[register.pk, "preview"]) + "?live=1"
         return JsonResponse({"status": "ok", "download_url": download_url, "redirect_url": redirect_url, "revision": register.revision})
+    except DomainError as error:
+        return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
+def parse_holiday_upload(request, register_id):
+    """Extract holiday dates and reasons from an uploaded Calendar of Events image, PDF, or text."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    from scheduling.holiday_parser import parse_holidays_from_image, parse_holidays_text
+
+    raw_text = request.POST.get("raw_text", "").strip()
+    uploaded_file = request.FILES.get("file")
+
+    if uploaded_file:
+        filename = uploaded_file.name.lower()
+        if filename.endswith(".pdf"):
+            try:
+                extracted = extract_text_from_pdf(uploaded_file)
+                raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Could not read PDF: {e}"}, status=400)
+        elif any(filename.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".webp", ".bmp"]):
+            try:
+                parsed = parse_holidays_from_image(
+                    uploaded_file, term_start=register.term_start, term_end=register.term_end
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "holidays": parsed.get("holidays", []),
+                        "total": parsed.get("total", 0),
+                        "raw_text": parsed.get("raw_text", "")[:2500],
+                    }
+                )
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
+        elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
+            extracted = uploaded_file.read().decode("utf-8", errors="ignore")
+            raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+
+    if not raw_text:
+        return JsonResponse({"status": "error", "message": "Upload a holiday image/PDF or paste holiday text."}, status=400)
+
+    parsed = parse_holidays_text(raw_text, term_start=register.term_start, term_end=register.term_end)
+    return JsonResponse(
+        {
+            "status": "ok",
+            "holidays": parsed.get("holidays", []),
+            "total": parsed.get("total", 0),
+            "raw_text": raw_text[:2500],
+        }
+    )
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
+def apply_holidays_batch(request, register_id):
+    """Save reviewed holidays from the Holiday Reader into the register atomically."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    if register.archived_at:
+        return JsonResponse({"status": "error", "message": "Restore this register before editing holidays."}, status=400)
+
+    try:
+        body = json.loads(request.body)
+        items = body.get("holidays", [])
+        replace_existing = bool(body.get("replace_existing", False))
+    except Exception:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    if not items or not isinstance(items, list):
+        return JsonResponse({"status": "error", "message": "No holidays provided to save."}, status=400)
+
+    saved_count = 0
+    try:
+        if replace_existing:
+            from django.db import transaction
+
+            with transaction.atomic():
+                ScheduleConflict.objects.filter(session__register=register).delete()
+                register.holidays.all().delete()
+                register.revision += 1
+                register.save(update_fields=["revision", "updated_at"])
+
+        for item in items:
+            sd = parse_date(item.get("start_date"))
+            ed = parse_date(item.get("end_date") or item.get("start_date"))
+            reason = (item.get("reason") or "Holiday").strip()
+            if not sd or not ed or ed < sd:
+                continue
+            register.refresh_from_db()
+            save_holiday(
+                request.user,
+                register.pk,
+                values={"start_date": sd, "end_date": ed, "reason": reason},
+                expected_revision=register.revision,
+                request_id=uuid.uuid4(),
+            )
+            saved_count += 1
+
+        messages.success(request, f"Saved {saved_count} holiday(s) to this register.")
+        return JsonResponse(
+            {
+                "status": "ok",
+                "count": saved_count,
+                "redirect": reverse("register-workspace", args=[register.pk, "holidays"]),
+            }
+        )
     except DomainError as error:
         return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
     except Exception as e:
@@ -1251,6 +1491,126 @@ def save_attendance_matrix(request, register_id):
 @api_login_required
 @never_cache
 @require_http_methods(["POST"])
+def parse_holiday_upload(request, register_id):
+    """Extract holiday dates and reasons from an uploaded Calendar of Events image, PDF, or text."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    from scheduling.holiday_parser import parse_holidays_from_image, parse_holidays_text
+
+    raw_text = request.POST.get("raw_text", "").strip()
+    uploaded_file = request.FILES.get("file")
+
+    if uploaded_file:
+        filename = uploaded_file.name.lower()
+        if filename.endswith(".pdf"):
+            try:
+                extracted = extract_text_from_pdf(uploaded_file)
+                raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Could not read PDF: {e}"}, status=400)
+        elif any(filename.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".webp", ".bmp"]):
+            try:
+                parsed = parse_holidays_from_image(
+                    uploaded_file, term_start=register.term_start, term_end=register.term_end
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "holidays": parsed.get("holidays", []),
+                        "total": parsed.get("total", 0),
+                        "raw_text": parsed.get("raw_text", "")[:2500],
+                    }
+                )
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
+        elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
+            extracted = uploaded_file.read().decode("utf-8", errors="ignore")
+            raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+
+    if not raw_text:
+        return JsonResponse({"status": "error", "message": "Upload a holiday image/PDF or paste holiday text."}, status=400)
+
+    parsed = parse_holidays_text(raw_text, term_start=register.term_start, term_end=register.term_end)
+    return JsonResponse(
+        {
+            "status": "ok",
+            "holidays": parsed.get("holidays", []),
+            "total": parsed.get("total", 0),
+            "raw_text": raw_text[:2500],
+        }
+    )
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
+def apply_holidays_batch(request, register_id):
+    """Save reviewed holidays from the Holiday Reader into the register atomically."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    if register.archived_at:
+        return JsonResponse({"status": "error", "message": "Restore this register before editing holidays."}, status=400)
+
+    try:
+        body = json.loads(request.body)
+        items = body.get("holidays", [])
+        replace_existing = bool(body.get("replace_existing", False))
+    except Exception:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    if not items or not isinstance(items, list):
+        return JsonResponse({"status": "error", "message": "No holidays provided to save."}, status=400)
+
+    saved_count = 0
+    try:
+        if replace_existing:
+            from django.db import transaction
+
+            with transaction.atomic():
+                ScheduleConflict.objects.filter(session__register=register).delete()
+                register.holidays.all().delete()
+                register.revision += 1
+                register.save(update_fields=["revision", "updated_at"])
+
+        for item in items:
+            sd = parse_date(item.get("start_date"))
+            ed = parse_date(item.get("end_date") or item.get("start_date"))
+            reason = (item.get("reason") or "Holiday").strip()
+            if not sd or not ed or ed < sd:
+                continue
+            register.refresh_from_db()
+            save_holiday(
+                request.user,
+                register.pk,
+                values={"start_date": sd, "end_date": ed, "reason": reason},
+                expected_revision=register.revision,
+                request_id=uuid.uuid4(),
+            )
+            saved_count += 1
+
+        messages.success(request, f"Saved {saved_count} holiday(s) to this register.")
+        return JsonResponse(
+            {
+                "status": "ok",
+                "count": saved_count,
+                "redirect": reverse("register-workspace", args=[register.pk, "holidays"]),
+            }
+        )
+    except DomainError as error:
+        return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
 def save_preview_edits(request, register_id):
     """Save inline edits made directly in Print Preview and optionally generate a fresh Word export."""
     try:
@@ -1412,6 +1772,126 @@ def save_preview_edits(request, register_id):
             messages.success(request, "Preview edits saved to database and reflected across the register.")
         redirect_url = reverse("register-workspace", args=[register.pk, "preview"]) + "?live=1"
         return JsonResponse({"status": "ok", "download_url": download_url, "redirect_url": redirect_url, "revision": register.revision})
+    except DomainError as error:
+        return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
+def parse_holiday_upload(request, register_id):
+    """Extract holiday dates and reasons from an uploaded Calendar of Events image, PDF, or text."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    from scheduling.holiday_parser import parse_holidays_from_image, parse_holidays_text
+
+    raw_text = request.POST.get("raw_text", "").strip()
+    uploaded_file = request.FILES.get("file")
+
+    if uploaded_file:
+        filename = uploaded_file.name.lower()
+        if filename.endswith(".pdf"):
+            try:
+                extracted = extract_text_from_pdf(uploaded_file)
+                raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Could not read PDF: {e}"}, status=400)
+        elif any(filename.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".webp", ".bmp"]):
+            try:
+                parsed = parse_holidays_from_image(
+                    uploaded_file, term_start=register.term_start, term_end=register.term_end
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "holidays": parsed.get("holidays", []),
+                        "total": parsed.get("total", 0),
+                        "raw_text": parsed.get("raw_text", "")[:2500],
+                    }
+                )
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
+        elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
+            extracted = uploaded_file.read().decode("utf-8", errors="ignore")
+            raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
+
+    if not raw_text:
+        return JsonResponse({"status": "error", "message": "Upload a holiday image/PDF or paste holiday text."}, status=400)
+
+    parsed = parse_holidays_text(raw_text, term_start=register.term_start, term_end=register.term_end)
+    return JsonResponse(
+        {
+            "status": "ok",
+            "holidays": parsed.get("holidays", []),
+            "total": parsed.get("total", 0),
+            "raw_text": raw_text[:2500],
+        }
+    )
+
+
+@api_login_required
+@never_cache
+@require_http_methods(["POST"])
+def apply_holidays_batch(request, register_id):
+    """Save reviewed holidays from the Holiday Reader into the register atomically."""
+    try:
+        register = owned_register(request.user, register_id)
+    except Exception as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=404)
+
+    if register.archived_at:
+        return JsonResponse({"status": "error", "message": "Restore this register before editing holidays."}, status=400)
+
+    try:
+        body = json.loads(request.body)
+        items = body.get("holidays", [])
+        replace_existing = bool(body.get("replace_existing", False))
+    except Exception:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    if not items or not isinstance(items, list):
+        return JsonResponse({"status": "error", "message": "No holidays provided to save."}, status=400)
+
+    saved_count = 0
+    try:
+        if replace_existing:
+            from django.db import transaction
+
+            with transaction.atomic():
+                ScheduleConflict.objects.filter(session__register=register).delete()
+                register.holidays.all().delete()
+                register.revision += 1
+                register.save(update_fields=["revision", "updated_at"])
+
+        for item in items:
+            sd = parse_date(item.get("start_date"))
+            ed = parse_date(item.get("end_date") or item.get("start_date"))
+            reason = (item.get("reason") or "Holiday").strip()
+            if not sd or not ed or ed < sd:
+                continue
+            register.refresh_from_db()
+            save_holiday(
+                request.user,
+                register.pk,
+                values={"start_date": sd, "end_date": ed, "reason": reason},
+                expected_revision=register.revision,
+                request_id=uuid.uuid4(),
+            )
+            saved_count += 1
+
+        messages.success(request, f"Saved {saved_count} holiday(s) to this register.")
+        return JsonResponse(
+            {
+                "status": "ok",
+                "count": saved_count,
+                "redirect": reverse("register-workspace", args=[register.pk, "holidays"]),
+            }
+        )
     except DomainError as error:
         return JsonResponse({"status": "error", "message": str(error)}, status=error.status)
     except Exception as e:

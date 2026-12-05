@@ -1,0 +1,367 @@
+"""Intelligent parser for Holiday lists & Calendar of Events (Images, PDFs, and Text).
+
+Supports:
+1. Institutional Calendar of Events grids (Month | Mon..Sat | Activities) with H / DH markers.
+2. Textual / PDF holiday notices with DD/MM/YYYY, YYYY-MM-DD, or 'DD Month YYYY' formats.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+import io
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from .timetable_parser import (
+    _preprocess_image_for_ocr,
+    extract_text_from_pdf,
+)
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+try:
+    import winocr
+except ImportError:
+    winocr = None
+
+MONTH_MAP = {
+    "JAN": 1, "JANUARY": 1,
+    "FEB": 2, "FEBRUARY": 2,
+    "MAR": 3, "MARCH": 3,
+    "APR": 4, "APRIL": 4,
+    "MAY": 5,
+    "JUN": 6, "JUNE": 6,
+    "JUL": 7, "JULY": 7,
+    "AUG": 8, "AUGUST": 8,
+    "SEP": 9, "SEPT": 9, "SEPTEMBER": 9,
+    "OCT": 10, "OCTOBER": 10, "OCR": 10,
+    "NOV": 11, "NOVEMBER": 11, "SOV": 11,
+    "DEC": 12, "DECEMBER": 12,
+}
+
+NON_HOLIDAY_ACTIVITY_KEYWORDS = (
+    "COMMENCEMENT",
+    "TIME TABLE",
+    "TIMETABLE",
+    "TIME TAH",
+    "FEED BACK",
+    "FEEDBACK",
+    "LAST WORKING",
+    "HACKATHON",
+    "LLACKATHON",
+    "VERIFICATION",
+)
+
+
+def _infer_year_for_month(month: int, header_text: str, term_start: Optional[date], term_end: Optional[date]) -> int:
+    # Try explicit "MONTH YEAR" pairs in header (e.g. "SEPT 2026 TO DEC 2026")
+    years = [int(y) for y in re.findall(r"\b(20\d{2})\b", header_text)]
+    if term_start and term_end:
+        if term_start.year == term_end.year:
+            return term_start.year
+        return term_start.year if month >= term_start.month else term_end.year
+    if years:
+        if len(years) >= 2 and month <= 5 and max(years) > min(years):
+            return max(years)
+        return years[0]
+    return date.today().year
+
+
+def _clean_activity_reason(text: str) -> str:
+    res = text.strip()
+    # Strip leading day number and separator, e.g. "14 - Ganesha Chaturthi" -> "Ganesha Chaturthi"
+    res = re.sub(r"^\d{1,2}\s*[-–—.:•]+\s*", "", res).strip()
+    # Fix common OCR typos
+    res = res.replace("Chatutlhi", "Chaturthi").replace("Ghandhi", "Gandhi")
+    res = res.replace("Jayanthi", "Jayanthi").replace("Ja nthi", "Jayanthi")
+    res = res.replace("Vij.adashami", "Vijayadashami").replace("Ayuda Pooja", "Ayudha Pooja")
+    return res or "Holiday"
+
+
+def _parse_calendar_grid_words(
+    words: List[Dict[str, Any]],
+    raw_text: str,
+    W: float,
+    H: float,
+    term_start: Optional[date],
+    term_end: Optional[date],
+) -> List[Dict[str, str]]:
+    """Parse 2D Calendar of Events grid (Week No | Month | Mon..Sat | Days | Activities)."""
+    header_words = [w["text"] for w in words if w["y"] < H * 0.16]
+    header_text = " ".join(header_words).upper()
+
+    # Locate grid vertical bounds
+    top_hdrs = [
+        w["y"] + w["h"]
+        for w in words
+        if w["y"] < H * 0.25 and w["text"].strip().upper() in ("MON", "TUE", "WED", "THU", "FRI", "SAT", "ACTIVITIES")
+    ]
+    grid_top_y = (max(top_hdrs) + 4) if top_hdrs else (H * 0.17)
+
+    bottom_hdrs = [
+        w["y"]
+        for w in words
+        if w["y"] > H * 0.50 and any(k in w["text"].upper() for k in ("TOTAL", "LEGEND", "HOLIDAY", "MONDAY"))
+    ]
+    grid_bottom_y = (min(bottom_hdrs) - 6) if bottom_hdrs else (H * 0.68)
+
+    grid_words = [w for w in words if grid_top_y <= (w["y"] + w["h"] / 2) <= grid_bottom_y]
+    if not grid_words:
+        return []
+
+    # Group into week rows by Y-coordinate
+    y_tol = max(12.0, H * 0.013)
+    rows: List[Dict[str, Any]] = []
+    for w in sorted(grid_words, key=lambda x: (x["y"], x["x"])):
+        cy = w["y"] + w["h"] / 2
+        matched = None
+        for r in rows:
+            if abs(r["cy"] - cy) <= y_tol:
+                matched = r
+                break
+        if matched:
+            matched["words"].append(w)
+        else:
+            rows.append({"cy": cy, "words": [w]})
+
+    rows.sort(key=lambda r: r["cy"])
+
+    month_x1, month_x2 = W * 0.08, W * 0.185
+    day_grid_x1, day_grid_x2 = W * 0.185, W * 0.66
+    act_x1 = W * 0.70
+
+    found: Dict[date, str] = {}
+    last_months: List[int] = [term_start.month] if term_start else [9]
+
+    for r in rows:
+        r["words"].sort(key=lambda w: w["x"])
+        month_tokens = [
+            w["text"].upper()
+            for w in r["words"]
+            if month_x1 <= (w["x"] + w["w"] / 2) <= month_x2
+        ]
+        row_months: List[int] = []
+        for mt in month_tokens:
+            for part in re.split(r"[/,\s+]+", mt):
+                clean_part = re.sub(r"[^A-Z]", "", part)
+                if clean_part in MONTH_MAP:
+                    row_months.append(MONTH_MAP[clean_part])
+        if row_months:
+            last_months = row_months
+        else:
+            row_months = last_months
+
+        # Collect all numeric day tokens in Mon..Sat to detect month rollover (e.g. 28..30 -> 1..3)
+        row_day_nums = []
+        for w in r["words"]:
+            if day_grid_x1 <= (w["x"] + w["w"] / 2) <= day_grid_x2:
+                m_d = re.match(r"^(\d{1,2})\b", w["text"].strip())
+                if m_d and 1 <= int(m_d.group(1)) <= 31:
+                    row_day_nums.append(int(m_d.group(1)))
+
+        has_rollover = bool(row_day_nums and max(row_day_nums) >= 25 and min(row_day_nums) <= 7)
+
+        def _resolve_date(day_num: int) -> Optional[date]:
+            if not (1 <= day_num <= 31):
+                return None
+            if len(row_months) >= 2:
+                m = row_months[0] if day_num >= 20 else row_months[1]
+            elif has_rollover and day_num <= 7:
+                m = (row_months[0] % 12) + 1
+            else:
+                m = row_months[0]
+            y = _infer_year_for_month(m, header_text, term_start, term_end)
+            try:
+                return date(y, m, day_num)
+            except ValueError:
+                return None
+
+        if has_rollover:
+            # Advance tracking month for subsequent weeks after rollover
+            last_months = [(row_months[0] % 12) + 1]
+
+        # 1. Scan Mon..Sat cells for H / DH / *DH / DII / DB / M markers
+        day_cells = [w for w in r["words"] if day_grid_x1 <= (w["x"] + w["w"] / 2) <= day_grid_x2]
+        # Cluster horizontally close tokens inside the same day cell
+        cell_clusters: List[List[Dict[str, Any]]] = []
+        for w in day_cells:
+            if cell_clusters and (w["x"] - (cell_clusters[-1][-1]["x"] + cell_clusters[-1][-1]["w"])) < W * 0.032:
+                cell_clusters[-1].append(w)
+            else:
+                cell_clusters.append([w])
+
+        for cluster in cell_clusters:
+            ctext = " ".join(w["text"] for w in cluster).upper().strip()
+            # Match e.g. "14 H", "14M", "19 DH", "19 DII", "21 DB", "19*DH", "2 H", "5 H", "25 H", "10 H"
+            m_dh = re.match(r"^(\d{1,2})\s*\*?\s*(?:DH|DII|DB)\b", ctext)
+            m_h = re.match(r"^(\d{1,2})\s*\*?\s*(?:H|M|HE)\b", ctext)
+            if m_dh:
+                d_obj = _resolve_date(int(m_dh.group(1)))
+                if d_obj and d_obj not in found:
+                    found[d_obj] = "Declared Holiday"
+            elif m_h:
+                d_obj = _resolve_date(int(m_h.group(1)))
+                if d_obj and d_obj not in found:
+                    found[d_obj] = "Holiday"
+
+        # 2. Scan Activities column for explicit holiday names ("14 - Ganesha Chaturthi", "2- Gandhi Jayanthi", etc.)
+        act_words = [w for w in r["words"] if (w["x"] + w["w"] / 2) >= act_x1]
+        if act_words:
+            # Group activity words into sub-lines by Y
+            sub_lines: List[Dict[str, Any]] = []
+            for w in sorted(act_words, key=lambda x: (x["y"], x["x"])):
+                cy = w["y"] + w["h"] / 2
+                placed = False
+                for sl in sub_lines:
+                    if abs(sl["cy"] - cy) <= max(8.0, H * 0.008):
+                        sl["words"].append(w)
+                        placed = True
+                        break
+                if not placed:
+                    sub_lines.append({"cy": cy, "words": [w]})
+
+            for sl in sub_lines:
+                sl["words"].sort(key=lambda w: w["x"])
+                line_txt = " ".join(w["text"] for w in sl["words"]).strip()
+                line_txt = re.sub(r"^IO\b", "10", line_txt)
+                up_line = line_txt.upper()
+                if any(kw in up_line for kw in NON_HOLIDAY_ACTIVITY_KEYWORDS):
+                    continue
+                m_act = re.match(r"^(\d{1,2})\s*[-–—.:•]+\s*(.+)$", line_txt)
+                if m_act:
+                    day_num = int(m_act.group(1))
+                    reason = _clean_activity_reason(line_txt)
+                    d_obj = _resolve_date(day_num)
+                    if d_obj and len(reason) >= 3:
+                        found[d_obj] = reason
+
+    return [
+        {
+            "start_date": d.isoformat(),
+            "end_date": d.isoformat(),
+            "reason": found[d],
+        }
+        for d in sorted(found)
+    ]
+
+
+def parse_holidays_text(
+    raw_text: str,
+    *,
+    term_start: Optional[date] = None,
+    term_end: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Parse holidays from PDF/text/CSV lines (supports YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY, DD MMM YYYY)."""
+    results: List[Dict[str, str]] = []
+    seen = set()
+
+    def _parse_any_date(token: str) -> Optional[date]:
+        token = token.strip()
+        for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y", "%d %b %Y", "%d %B %Y", "%b %d, %Y", "%B %d, %Y"):
+            try:
+                return datetime.strptime(token, fmt).date()
+            except ValueError:
+                continue
+        return None
+
+    date_pat = re.compile(
+        r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})"
+    )
+
+    for line in raw_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        matches = list(date_pat.finditer(line))
+        if not matches:
+            continue
+        d1 = _parse_any_date(matches[0].group(1))
+        if not d1:
+            continue
+        d2 = d1
+        reason_start = matches[0].end()
+        if len(matches) >= 2:
+            maybe_d2 = _parse_any_date(matches[1].group(1))
+            if maybe_d2 and maybe_d2 >= d1:
+                d2 = maybe_d2
+                reason_start = matches[1].end()
+
+        reason = line[reason_start:].strip(" -–—:\t|,")
+        if not reason:
+            reason = line[: matches[0].start()].strip(" -–—:\t|,") or "Holiday"
+
+        key = (d1.isoformat(), d2.isoformat())
+        if key not in seen:
+            seen.add(key)
+            results.append({"start_date": key[0], "end_date": key[1], "reason": reason})
+
+    return {"status": "ok", "holidays": results, "total": len(results), "raw_text": raw_text}
+
+
+def parse_holidays_from_image(
+    file_bytes_or_stream,
+    *,
+    term_start: Optional[date] = None,
+    term_end: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Extract holidays from a Calendar of Events or holiday notice image."""
+    if Image is None:
+        raise ValueError("Pillow is required for image processing.")
+
+    if isinstance(file_bytes_or_stream, bytes):
+        orig_img = Image.open(io.BytesIO(file_bytes_or_stream))
+    else:
+        orig_img = Image.open(file_bytes_or_stream)
+
+    pil_img = _preprocess_image_for_ocr(orig_img)
+    raw_text = ""
+    words_data: List[Dict[str, Any]] = []
+
+    if winocr is not None:
+        import asyncio
+        from winrt.windows.media.ocr import OcrEngine
+        from winrt.windows.globalization import Language
+        from winrt.windows.storage.streams import DataWriter
+        from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat
+
+        writer = DataWriter()
+        writer.write_bytes(pil_img.tobytes())
+        sb = SoftwareBitmap.create_copy_from_buffer(
+            writer.detach_buffer(), BitmapPixelFormat.RGBA8, pil_img.width, pil_img.height
+        )
+        engine = OcrEngine.try_create_from_language(Language("en"))
+
+        async def run_ocr():
+            return await engine.recognize_async(sb)
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+
+        if loop and loop.is_running():
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                ocr_res = pool.submit(lambda: asyncio.run(run_ocr())).result()
+        else:
+            ocr_res = asyncio.run(run_ocr())
+
+        raw_text = ocr_res.text or ""
+        for line in ocr_res.lines:
+            for w in line.words:
+                r = w.bounding_rect
+                words_data.append({"text": w.text, "x": r.x, "y": r.y, "w": r.width, "h": r.height})
+
+    holidays: List[Dict[str, str]] = []
+    if words_data and ("CALENDAR" in raw_text.upper() or "WEEK" in raw_text.upper()):
+        holidays = _parse_calendar_grid_words(
+            words_data, raw_text, float(pil_img.width), float(pil_img.height), term_start, term_end
+        )
+
+    if not holidays and raw_text:
+        return parse_holidays_text(raw_text, term_start=term_start, term_end=term_end)
+
+    return {"status": "ok", "holidays": holidays, "total": len(holidays), "raw_text": raw_text}

@@ -922,6 +922,55 @@ def test_academic_risk_page_routes_permissions_filters_and_real_data(client, fac
     assert "High Risk Student" in resp_work.content.decode()
 
 
+def test_holiday_image_and_text_upload_and_batch_apply(client, faculty, register):
+    import json
+    from pathlib import Path
+
+    client.force_login(faculty)
+    parse_url = reverse("holiday-upload-ocr", args=[register.pk])
+    apply_url = reverse("holiday-apply-batch", args=[register.pk])
+
+    # 1. Text upload parsing
+    resp_txt = client.post(
+        parse_url,
+        {"raw_text": "2026-09-14 Ganesha Chaturthi\n2026-10-02 Gandhi Jayanti"},
+    )
+    assert resp_txt.status_code == 200
+    data_txt = resp_txt.json()
+    assert data_txt["status"] == "ok"
+    assert len(data_txt["holidays"]) == 2
+
+    # 2. Image upload parsing (Calendar of Events)
+    img_path = Path(
+        r"C:\Users\Jamal Khan\.gemini\antigravity\brain\4a63b49a-bd63-42e5-8dcd-e7a8d22631ff\.user_uploaded\media_1796501028235_f6dee3d9.jpg"
+    )
+    if img_path.is_file():
+        with img_path.open("rb") as f:
+            resp_img = client.post(parse_url, {"file": f})
+        assert resp_img.status_code == 200
+        img_data = resp_img.json()
+        assert img_data["status"] == "ok"
+        assert img_data["total"] >= 8
+        dates = {h["start_date"] for h in img_data["holidays"]}
+        assert "2026-09-14" in dates
+        assert "2026-10-02" in dates
+        assert "2026-12-25" in dates
+
+    # 3. Apply batch holidays to register
+    resp_apply = client.post(
+        apply_url,
+        data=json.dumps({
+            "holidays": data_txt["holidays"],
+            "replace_existing": True,
+        }),
+        content_type="application/json",
+    )
+    assert resp_apply.status_code == 200
+    assert resp_apply.json()["count"] == 2
+    assert register.holidays.count() == 2
+
+
+
 
 
 

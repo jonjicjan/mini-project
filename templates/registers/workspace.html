@@ -1401,6 +1401,171 @@ document.addEventListener("DOMContentLoaded", function() {
 {% endif %}
 {% endif %}
 
+{% if tab == 'holidays' and not register.archived_at %}
+<section class="panel spaced" id="holiday-ocr-section">
+  <div class="panel-heading">
+    <h2>Import Holidays from Calendar Image, PDF, or Text</h2>
+    <p class="muted">Upload a Calendar of Events image (e.g. KSIT Semester Calendar), PDF, or paste holiday dates. Review and edit any row before saving.</p>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 14px;">
+    <div>
+      <label for="holiday-file-input" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;">Calendar Image / PDF / Text File:</label>
+      <input type="file" id="holiday-file-input" accept=".png,.jpg,.jpeg,.webp,.bmp,.pdf,.txt,.csv,.tsv">
+    </div>
+    <div>
+      <label for="holiday-raw-text" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;">Or Paste Holiday Lines (optional):</label>
+      <textarea id="holiday-raw-text" rows="2" placeholder="e.g. 2026-09-14 Ganesha Chaturthi&#10;2026-10-02 Gandhi Jayanti"></textarea>
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+    <button type="button" id="holiday-scan-btn" class="button secondary">Scan Holidays</button>
+    <span id="holiday-scan-status" class="muted" style="font-size: 13px;"></span>
+  </div>
+
+  <div id="holiday-review-box" style="display: none; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-light);">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+      <h3 style="margin: 0; font-size: 15px;">Review &amp; Edit Detected Holidays</h3>
+      <button type="button" id="holiday-add-row-btn" class="button secondary small">+ Add Row</button>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>From Date</th>
+            <th>Until Date</th>
+            <th>Holiday / Reason</th>
+            <th style="text-align: right;">Remove</th>
+          </tr>
+        </thead>
+        <tbody id="holiday-review-tbody"></tbody>
+      </table>
+    </div>
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px;">
+      <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
+        <input type="checkbox" id="holiday-replace-existing">
+        <span>Replace existing holidays in this register</span>
+      </label>
+      <button type="button" id="holiday-apply-btn" class="button primary">Save Holidays to Register</button>
+    </div>
+  </div>
+</section>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  var scanBtn = document.getElementById("holiday-scan-btn");
+  var applyBtn = document.getElementById("holiday-apply-btn");
+  var addRowBtn = document.getElementById("holiday-add-row-btn");
+  var reviewBox = document.getElementById("holiday-review-box");
+  var tbody = document.getElementById("holiday-review-tbody");
+  var statusEl = document.getElementById("holiday-scan-status");
+  if (!scanBtn || !tbody) return;
+
+  function getCookie(name) {
+    var v = document.cookie.match("(^|;) ?" + name + "=([^;]*)(;|$)");
+    return v ? v[2] : "";
+  }
+
+  function addHolidayRow(sd, ed, reason) {
+    var tr = document.createElement("tr");
+    tr.innerHTML =
+      '<td><input type="date" class="hol-start" value="' + (sd || "") + '" required></td>' +
+      '<td><input type="date" class="hol-end" value="' + (ed || sd || "") + '" required></td>' +
+      '<td><input type="text" class="hol-reason" value="' + String(reason || "").replace(/"/g, "&quot;") + '" style="width:100%;" required></td>' +
+      '<td style="text-align:right;"><button type="button" class="button secondary small hol-remove-btn" style="color:var(--danger);">Remove</button></td>';
+    tr.querySelector(".hol-remove-btn").addEventListener("click", function() { tr.remove(); });
+    tbody.appendChild(tr);
+  }
+
+  if (addRowBtn) {
+    addRowBtn.addEventListener("click", function() {
+      reviewBox.style.display = "block";
+      addHolidayRow("{{ today|date:'Y-m-d' }}", "{{ today|date:'Y-m-d' }}", "");
+    });
+  }
+
+  scanBtn.addEventListener("click", async function() {
+    var fileInp = document.getElementById("holiday-file-input");
+    var rawInp = document.getElementById("holiday-raw-text");
+    var fd = new FormData();
+    if (fileInp && fileInp.files[0]) fd.append("file", fileInp.files[0]);
+    if (rawInp && rawInp.value.trim()) fd.append("raw_text", rawInp.value.trim());
+
+    scanBtn.disabled = true;
+    statusEl.textContent = "Scanning document...";
+    var csrfInput = document.querySelector("input[name='csrfmiddlewaretoken']");
+    var csrfToken = csrfInput ? csrfInput.value : getCookie("csrftoken");
+
+    try {
+      var resp = await fetch("{% url 'holiday-upload-ocr' register.pk %}", {
+        method: "POST",
+        headers: { "X-CSRFToken": csrfToken },
+        body: fd
+      });
+      var data = await resp.json();
+      if (!resp.ok || data.status !== "ok") {
+        if (data.login_url) { window.location.href = data.login_url; return; }
+        statusEl.textContent = data.message || "Could not scan holidays.";
+        scanBtn.disabled = false;
+        return;
+      }
+      tbody.innerHTML = "";
+      (data.holidays || []).forEach(function(h) { addHolidayRow(h.start_date, h.end_date, h.reason); });
+      reviewBox.style.display = "block";
+      statusEl.textContent = "Found " + (data.holidays || []).length + " holiday(s). Review or edit below before saving.";
+    } catch (err) {
+      statusEl.textContent = "Error: " + err.message;
+    } finally {
+      scanBtn.disabled = false;
+    }
+  });
+
+  if (applyBtn) {
+    applyBtn.addEventListener("click", async function() {
+      var rows = [];
+      tbody.querySelectorAll("tr").forEach(function(tr) {
+        var sd = tr.querySelector(".hol-start").value;
+        var ed = tr.querySelector(".hol-end").value || sd;
+        var reason = tr.querySelector(".hol-reason").value.trim();
+        if (sd && reason) rows.push({ start_date: sd, end_date: ed, reason: reason });
+      });
+      if (rows.length === 0) { alert("Add at least one valid holiday."); return; }
+
+      applyBtn.disabled = true;
+      applyBtn.textContent = "Saving...";
+      var csrfInput = document.querySelector("input[name='csrfmiddlewaretoken']");
+      var csrfToken = csrfInput ? csrfInput.value : getCookie("csrftoken");
+      var replaceChk = document.getElementById("holiday-replace-existing");
+
+      try {
+        var resp = await fetch("{% url 'holiday-apply-batch' register.pk %}", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
+          body: JSON.stringify({
+            holidays: rows,
+            replace_existing: replaceChk ? replaceChk.checked : false
+          })
+        });
+        var data = await resp.json();
+        if (!resp.ok || data.status !== "ok") {
+          if (data.login_url) { window.location.href = data.login_url; return; }
+          alert(data.message || "Could not save holidays.");
+          applyBtn.disabled = false;
+          applyBtn.textContent = "Save Holidays to Register";
+          return;
+        }
+        window.location.href = data.redirect || window.location.href;
+      } catch (err) {
+        alert("Network error: " + err.message);
+        applyBtn.disabled = false;
+        applyBtn.textContent = "Save Holidays to Register";
+      }
+    });
+  }
+});
+</script>
+{% endif %}
+
 {% if conflicts %}
 <section class="panel spaced">
   <div class="panel-heading">

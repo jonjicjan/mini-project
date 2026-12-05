@@ -33,6 +33,16 @@ urlpatterns = [
         workviews.save_preview_edits,
         name="preview-save-edits",
     ),
+    path(
+        "registers/<uuid:register_id>/holidays/upload-ocr/",
+        workviews.parse_holiday_upload,
+        name="holiday-upload-ocr",
+    ),
+    path(
+        "registers/<uuid:register_id>/holidays/apply/",
+        workviews.apply_holidays_batch,
+        name="holiday-apply-batch",
+    ),
     path("exports/<uuid:export_id>/download/", workviews.download_export, name="export-download"),
     path("exports/<uuid:export_id>/preview/", workviews.export_preview, name="export-preview"),
     path("", views.register_list, name="register-list"),
