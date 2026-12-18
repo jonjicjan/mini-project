@@ -409,12 +409,13 @@ class Booklet:
             row = self.row(table, STUDENT_ROW_MM)
             if index >= len(students):
                 continue
+            row_cells = row.cells
             student = students[index]
             student_id = student["id"]
             if offset:
                 for col, key in enumerate(["serial", "usn", "name"]):
                     self.text(
-                        row.cells[col],
+                        row_cells[col],
                         student[key],
                         STUDENT_ROW_MM,
                         size=7.5,
@@ -424,7 +425,7 @@ class Booklet:
             cells = self.snapshot["attendance"].get(student_id, {}).get("cells", {})
             for col, session in enumerate(selected, offset):
                 self.text(
-                    row.cells[col],
+                    row_cells[col],
                     cells.get(session.get("id"), ""),
                     STUDENT_ROW_MM,
                     size=8,
@@ -437,22 +438,23 @@ class Booklet:
                 display = marks.get("display", [""] * 13) if final_batch else [""] * 13
                 if len(display) != 13:
                     raise ValueError("Assessment display requires thirteen panel values.")
-                for cell, value in zip(row.cells[5:], display, strict=True):
+                for cell, value in zip(row_cells[5:], display, strict=True):
                     self.text(
                         cell, value, STUDENT_ROW_MM, size=7, label=f"student {index + 1} assessment"
                     )
+        totals = self.snapshot["column_totals"].get(str(leaf.student_start), {})
         for key, label in [
             ("absent", "No. of Students Absent"),
             ("present", "No. of Students Present"),
         ]:
             row = self.row(table, 6)
+            row_cells = row.cells
             if offset:
-                cell = row.cells[0].merge(row.cells[2])
+                cell = row_cells[0].merge(row_cells[2])
                 self.text(cell, label, 6, size=8, left=True)
             for col, session in enumerate(selected, offset):
                 # Totals are per block, supplied by the snapshot service.
-                totals = self.snapshot["column_totals"].get(str(leaf.student_start), {})
-                self.text(row.cells[col], totals.get(session.get("id"), {}).get(key, ""), 6)
+                self.text(row_cells[col], totals.get(session.get("id"), {}).get(key, ""), 6)
         self.band(table, "Faculty initials", 12, size=8)
         self.signatures(table, half)
 
