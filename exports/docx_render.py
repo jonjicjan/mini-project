@@ -306,13 +306,17 @@ class Booklet:
     def attendance(self, leaf):
         half = leaf.kind == "continuation"
         self.page(105 if half else 210)
-        assessment_width = 142.5 / 13
+        assess_data = self.snapshot.get("assessments", {})
+        dyn_groups = assess_data.get("dynamic_groups") or []
+        dyn_subs = assess_data.get("dynamic_subheaders") or []
+        num_assess_cols = (len(dyn_subs) + 1) if (dyn_groups and dyn_subs) else 13
+        assessment_width = 142.5 / num_assess_cols
         widths = (
             [8, 30, 57] + [9.5] * 10
             if leaf.kind == "roster"
             else [9.5] * 10
             if half
-            else [9.5] * 5 + [assessment_width] * 13
+            else [9.5] * 5 + [assessment_width] * num_assess_cols
         )
         table = self.table(widths)
         self.institution(table, 25, half)
@@ -366,44 +370,63 @@ class Booklet:
                 ):
                     self.text(row.cells[offset + index], value, height, size=7)
         if leaf.kind == "assessment":
-            maxima = self.snapshot["assessments"]["maxima"]
+            maxima = assess_data["maxima"]
             assign_max = maxima.get("assignment", "25")
             test_max = maxima.get("test", "25")
             overall_max = maxima.get("overall", "50")
 
-            # Top grouped header tier (merged across header_rows[0]..header_rows[1])
-            groups = [
-                (5, 8, f"ASSIGNMENT MARKS ({assign_max})"),
-                (9, 10, "I TEST"),
-                (11, 12, "II TEST"),
-                (13, 14, "III TEST"),
-                (15, 16, "FINAL"),
-            ]
-            for start_col, end_col, title in groups:
-                cell = header_rows[0].cells[start_col].merge(header_rows[1].cells[end_col])
-                self.text(cell, title, 12, size=6.5, bold=True)
+            if dyn_groups and dyn_subs:
+                col_cursor = 5
+                for grp in dyn_groups:
+                    span = int(grp.get("colspan", 1))
+                    cell = header_rows[0].cells[col_cursor].merge(
+                        header_rows[1].cells[col_cursor + span - 1]
+                    )
+                    self.text(cell, grp["title"], 12, size=6.2, bold=True)
+                    col_cursor += span
 
-            # Final Avg column spans all 3 header rows
-            final_cell = header_rows[0].cells[17].merge(header_rows[2].cells[17])
-            self.text(final_cell, f"FINAL\nAVG\n({overall_max})", 25, size=6.5, bold=True)
+                final_col = 5 + len(dyn_subs)
+                final_cell = header_rows[0].cells[final_col].merge(header_rows[2].cells[final_col])
+                self.text(final_cell, f"FINAL\nAVG\n({overall_max})", 25, size=6.2, bold=True)
 
-            # Sub-header tier (header_rows[2])
-            sub_headers = [
-                f"A1\n/{maxima.get('A1', '25')}",
-                f"A2\n/{maxima.get('A2', '25')}",
-                f"A3\n/{maxima.get('A3', '25')}",
-                f"Avg\n({assign_max})",
-                "ATT%",
-                f"Marks\n({maxima.get('T1', '25')})",
-                "ATT%",
-                f"Marks\n({maxima.get('T2', '25')})",
-                "ATT%",
-                f"Marks\n({maxima.get('T3', '25')})",
-                "ATT%",
-                f"Marks\n({test_max})",
-            ]
-            for col_idx, sub_label in enumerate(sub_headers, 5):
-                self.text(header_rows[2].cells[col_idx], sub_label, 13, size=6.5, bold=True)
+                sub_row_cells = header_rows[2].cells
+                for idx_sub, sh in enumerate(dyn_subs):
+                    sub_lbl = f"{sh['label']}\n{sh['max']}" if sh.get("max") else sh["label"]
+                    self.text(sub_row_cells[5 + idx_sub], sub_lbl, 13, size=6.0, bold=True)
+            else:
+                # Top grouped header tier (merged across header_rows[0]..header_rows[1])
+                groups = [
+                    (5, 8, f"ASSIGNMENT MARKS ({assign_max})"),
+                    (9, 10, "I TEST"),
+                    (11, 12, "II TEST"),
+                    (13, 14, "III TEST"),
+                    (15, 16, "FINAL"),
+                ]
+                for start_col, end_col, title in groups:
+                    cell = header_rows[0].cells[start_col].merge(header_rows[1].cells[end_col])
+                    self.text(cell, title, 12, size=6.5, bold=True)
+
+                # Final Avg column spans all 3 header rows
+                final_cell = header_rows[0].cells[17].merge(header_rows[2].cells[17])
+                self.text(final_cell, f"FINAL\nAVG\n({overall_max})", 25, size=6.5, bold=True)
+
+                # Sub-header tier (header_rows[2])
+                sub_headers = [
+                    f"A1\n/{maxima.get('A1', '25')}",
+                    f"A2\n/{maxima.get('A2', '25')}",
+                    f"A3\n/{maxima.get('A3', '25')}",
+                    f"Avg\n({assign_max})",
+                    "ATT%",
+                    f"Marks\n({maxima.get('T1', '25')})",
+                    "ATT%",
+                    f"Marks\n({maxima.get('T2', '25')})",
+                    "ATT%",
+                    f"Marks\n({maxima.get('T3', '25')})",
+                    "ATT%",
+                    f"Marks\n({test_max})",
+                ]
+                for col_idx, sub_label in enumerate(sub_headers, 5):
+                    self.text(header_rows[2].cells[col_idx], sub_label, 13, size=6.5, bold=True)
         students = self.snapshot["students"]
         for index in range(leaf.student_start, leaf.student_end):
             row = self.row(table, STUDENT_ROW_MM)
@@ -434,10 +457,17 @@ class Booklet:
             if leaf.kind == "assessment":
                 # Summaries belong only to the final batch, not intermediate sets of 75.
                 final_batch = leaf.session_end >= len(sessions)
-                marks = self.snapshot["assessments"]["students"].get(student_id, {})
-                display = marks.get("display", [""] * 13) if final_batch else [""] * 13
-                if len(display) != 13:
-                    raise ValueError("Assessment display requires thirteen panel values.")
+                marks = assess_data["students"].get(student_id, {})
+                if dyn_groups and dyn_subs:
+                    dyn_cells = marks.get("dynamic_display", [])
+                    if final_batch and len(dyn_cells) == num_assess_cols:
+                        display = [c.get("value", "") for c in dyn_cells]
+                    else:
+                        display = [""] * num_assess_cols
+                else:
+                    display = marks.get("display", [""] * 13) if final_batch else [""] * 13
+                    if len(display) != 13:
+                        raise ValueError("Assessment display requires thirteen panel values.")
                 for cell, value in zip(row_cells[5:], display, strict=True):
                     self.text(
                         cell, value, STUDENT_ROW_MM, size=7, label=f"student {index + 1} assessment"
