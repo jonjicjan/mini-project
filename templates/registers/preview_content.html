@@ -162,9 +162,9 @@
                   <!-- Header row 1: Session Numbers -->
                   <tr class="header-nums">
                     {% if page.kind == 'roster' %}
-                    <th rowspan="3" style="width: 32px;">Sl.<br>No.</th>
-                    <th rowspan="3" style="width: 85px;">USN</th>
-                    <th rowspan="3" style="width: 140px; text-align: left;">Name of the Student</th>
+                    <th rowspan="4" style="width: 32px;">Sl.<br>No.</th>
+                    <th rowspan="4" style="width: 85px;">USN</th>
+                    <th style="width: 140px; text-align: left; font-weight: 600;">No. of Classes</th>
                     {% endif %}
                     {% for s in page.sessions %}
                     <th class="session-col-hdr">{{ forloop.counter|add:page.session_start|add:'-1' }}</th>
@@ -194,6 +194,9 @@
 
                   <!-- Header row 2: Periods -->
                   <tr class="header-periods">
+                    {% if page.kind == 'roster' %}
+                    <th style="width: 140px; text-align: left; font-weight: 600;">Period</th>
+                    {% endif %}
                     {% for s in page.sessions %}
                     <th class="session-col-hdr">{{ s.period }}</th>
                     {% endfor %}
@@ -201,8 +204,11 @@
 
                   <!-- Header row 3: Dates & Assessment Sub-headers -->
                   <tr class="header-dates">
+                    {% if page.kind == 'roster' %}
+                    <th style="width: 140px; text-align: left; font-weight: 600;">Day / Month</th>
+                    {% endif %}
                     {% for s in page.sessions %}
-                    <th class="session-col-hdr date-cell">
+                    <th class="session-col-hdr date-cell" {% if page.kind == 'roster' %}rowspan="2"{% endif %}>
                       {% if s.date %}
                       <span>{{ s.date|slice:'8:10' }}</span><br><span>{{ s.date|slice:'5:7' }}</span>
                       {% endif %}
@@ -229,6 +235,11 @@
                       {% endif %}
                     {% endif %}
                   </tr>
+                  {% if page.kind == 'roster' %}
+                  <tr class="header-student-label">
+                    <th style="width: 140px; text-align: left; font-weight: 700;">Name of the Student</th>
+                  </tr>
+                  {% endif %}
                 </thead>
 
                 <tbody>

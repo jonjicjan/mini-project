@@ -332,21 +332,39 @@ class Booklet:
         ]
         offset = 3 if leaf.kind == "roster" else 0
         # Body starts at 10 + 25 + 20 + 25 = 80 mm on every panel.
-        header_rows = [self.row(table, height) for height in (6, 6, 13)]
-        for index, session in enumerate(selected):
-            date = session.get("date", "")
-            date_label = f"{date[8:10]}\n{date[5:7]}" if date else ""
-            for row, value, height in zip(
-                header_rows,
-                [leaf.session_start + index + 1, session.get("period", ""), date_label],
-                [6, 6, 13],
-                strict=True,
-            ):
-                self.text(row.cells[offset + index], value, height, size=7)
         if offset:
-            for index, label in enumerate(["Sl.\nNo.", "USN", "Name of the Student"]):
-                cell = header_rows[0].cells[index].merge(header_rows[2].cells[index])
+            header_rows = [self.row(table, height) for height in (6, 6, 6.5, 6.5)]
+            for index, session in enumerate(selected):
+                date = session.get("date", "")
+                date_label = f"{date[8:10]}\n{date[5:7]}" if date else ""
+                self.text(header_rows[0].cells[offset + index], leaf.session_start + index + 1, 6, size=7)
+                self.text(header_rows[1].cells[offset + index], session.get("period", ""), 6, size=7)
+                date_cell = header_rows[2].cells[offset + index].merge(header_rows[3].cells[offset + index])
+                self.text(date_cell, date_label, 13, size=7)
+            for index, label in enumerate(["Sl.\nNo.", "USN"]):
+                cell = header_rows[0].cells[index].merge(header_rows[3].cells[index])
                 self.text(cell, label, 25, size=8, bold=True)
+            for r_idx, (lbl, h, is_bold) in enumerate(
+                [
+                    ("No. of Classes", 6, False),
+                    ("Period", 6, False),
+                    ("Day / Month", 6.5, False),
+                    ("Name of the Student", 6.5, True),
+                ]
+            ):
+                self.text(header_rows[r_idx].cells[2], lbl, h, size=7 if not is_bold else 7.5, bold=is_bold, left=True)
+        else:
+            header_rows = [self.row(table, height) for height in (6, 6, 13)]
+            for index, session in enumerate(selected):
+                date = session.get("date", "")
+                date_label = f"{date[8:10]}\n{date[5:7]}" if date else ""
+                for row, value, height in zip(
+                    header_rows,
+                    [leaf.session_start + index + 1, session.get("period", ""), date_label],
+                    [6, 6, 13],
+                    strict=True,
+                ):
+                    self.text(row.cells[offset + index], value, height, size=7)
         if leaf.kind == "assessment":
             maxima = self.snapshot["assessments"]["maxima"]
             assign_max = maxima.get("assignment", "25")
