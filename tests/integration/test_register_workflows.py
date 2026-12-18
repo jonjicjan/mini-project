@@ -1060,6 +1060,104 @@ def test_sunday_and_holiday_attendance_blocked(client, faculty, register):
     assert "holiday" in resp_tog.json()["message"].lower()
 
 
+def test_dynamic_marking_system_creation_and_preview(client, faculty):
+    from assessments.calculations import build_dynamic_rule
+    from exports.preview import prepare_booklet_preview
+    from registers.models import Register
+
+    client.force_login(faculty)
+    resp = client.post(
+        reverse("register-create"),
+        data={
+            "subject_name": "Dynamic CIE Course",
+            "subject_code": "BCS599",
+            "academic_year": "2026-27",
+            "faculty_name": "Dr. Test",
+            "branch": "AIML",
+            "semester": "5",
+            "section": "B",
+            "term_start": "2026-09-01",
+            "term_end": "2026-12-30",
+            "test_count": "2",
+            "each_test_marks": "30",
+            "test_weight": "60",
+            "test_method": "mean_normalised",
+            "test_best_n": "2",
+            "assignment_count": "2",
+            "each_assignment_marks": "15",
+            "assignment_weight": "20",
+            "assignment_method": "mean_normalised",
+            "assignment_best_n": "2",
+            "activity_count": "1",
+            "each_activity_marks": "10",
+            "activity_weight": "10",
+            "other_label": "Quiz",
+            "other_marks": "10",
+            "other_weight": "10",
+            "final_maximum": "50",
+            "rounding": "whole_half_up",
+            "expected_revision": str(faculty.revision),
+            "request_id": str(uuid.uuid4()),
+        },
+    )
+    assert resp.status_code == 302
+    reg = Register.objects.get(subject_code="BCS599")
+    assert hasattr(reg, "marking_rule")
+    rule = reg.marking_rule.definition
+    assert rule["dynamic_config"]["test_count"] == 2
+    assert rule["dynamic_config"]["other_label"] == "Quiz"
+
+    add_student(faculty, reg, usn="1KS24AI099", name="Preview Student")
+    reg.refresh_from_db()
+    save_marks(
+        faculty,
+        reg.pk,
+        rows=[{"usn": "1KS24AI099", "A1": "15", "A2": "15", "C1": "10", "O1": "10", "T1": "30", "T2": "30"}],
+        expected_revision=reg.revision,
+        request_id=uuid.uuid4(),
+    )
+    snapshot = build_export_snapshot(faculty, reg.pk, through=date(2026, 10, 4), draft=True)
+    preview = prepare_booklet_preview(snapshot)
+    assess_page = next(p for p in preview["pages"] if p.get("kind") == "assessment")
+    titles = [g["title"] for g in assess_page["dynamic_groups"]]
+    assert any("QUIZ" in t for t in titles)
+    assert any("ACTIVITY" in t for t in titles)
+    assert "III TEST" not in titles
+
+
+def test_random_attendance_85_to_95_and_test_cumulative(faculty, register):
+    from attendance.services import attendance_summaries, mark_random_attendance
+
+    s1 = add_student(faculty, register, usn="1KS24AI101", name="Student One")
+    s2 = add_student(faculty, register, usn="1KS24AI102", name="Student Two")
+    for idx, day in enumerate(
+        [
+            date(2026, 9, 1), date(2026, 9, 2), date(2026, 9, 3), date(2026, 9, 4),
+            date(2026, 9, 7), date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10),
+            date(2026, 9, 11), date(2026, 9, 12), date(2026, 9, 14), date(2026, 9, 15),
+            date(2026, 9, 16), date(2026, 9, 17), date(2026, 9, 18), date(2026, 9, 19),
+            date(2026, 9, 21), date(2026, 9, 22), date(2026, 9, 23), date(2026, 9, 24),
+        ],
+        1,
+    ):
+        add_session(faculty, register, day=day, period=str((idx % 4) + 1))
+
+    register.refresh_from_db()
+    mark_random_attendance(
+        faculty,
+        register.pk,
+        through=date(2026, 9, 24),
+        min_pct=85.0,
+        max_pct=95.0,
+        expected_revision=register.revision,
+        request_id=uuid.uuid4(),
+    )
+    summaries = attendance_summaries(register.pk, through=date(2026, 9, 24))
+    for st in (s1, s2):
+        pct = float(summaries[str(st.pk)]["percentage"])
+        assert 85.0 <= pct <= 95.0
+
+
 
 
 

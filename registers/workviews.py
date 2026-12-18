@@ -15,10 +15,10 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from assessments.calculations import KEYS, calculate_score
+from assessments.calculations import ALL_KEYS, KEYS, active_assessment_keys, calculate_score, default_rule
 from assessments.services import save_marks, save_rule
 from attendance.models import AttendanceEntry
-from attendance.services import attendance_summaries, eligible, save_attendance
+from attendance.services import attendance_summaries, eligible, mark_random_attendance, save_attendance
 from core.dates import parse_date
 from core.errors import DomainError
 from core.forms import MutationForm
@@ -32,7 +32,10 @@ from registers.paste import FIELDS, preview_paste
 from registers.services import owned_register
 from scheduling.ocr_utils import ServerOcrUnavailableError
 from scheduling.timetable_parser import (
+    extract_largest_image_from_docx,
+    extract_text_from_docx,
     extract_text_from_pdf,
+    parse_timetable_from_docx,
     parse_timetable_from_image,
     parse_timetable_from_ocr_payload,
     parse_timetable_text,
@@ -153,10 +156,23 @@ def workspace(request, register_id, tab):
         definition = register.marking_rule.definition if hasattr(register, "marking_rule") else None
         form = RulesForm(request.POST or None, definition=definition, revision=register.revision)
     elif tab == "marks":
+        marks_initial = {}
+        edit_id = request.GET.get("edit")
+        if edit_id:
+            edit_student = register.students.filter(pk=edit_id).prefetch_related("marks").first()
+            if edit_student:
+                marks_initial["usn"] = edit_student.usn
+                for m in edit_student.marks.all():
+                    if m.status == "absent":
+                        marks_initial[m.assessment_key] = "AB"
+                    elif m.status == "scored" and m.value is not None:
+                        v_str = format(m.value.normalize(), "f")
+                        marks_initial[m.assessment_key] = v_str.rstrip("0").rstrip(".") if "." in v_str else v_str
         form = MarksForm(
             request.POST if request.method == "POST" and action == "save" else None,
             register=register,
             revision=register.revision,
+            initial=marks_initial,
         )
     elif tab == "exports":
         form = ThroughForm(
@@ -315,6 +331,20 @@ def workspace(request, register_id, tab):
                 messages.success(request, f"Session ready for {target_date} (Period {period_val}). Mark attendance below.")
                 return redirect(request.path + "?session=" + str(new_id))
             elif tab == "attendance" and operation.is_valid():
+                if action == "random_attendance":
+                    res = mark_random_attendance(
+                        request.user,
+                        register.pk,
+                        min_pct=85.0,
+                        max_pct=95.0,
+                        **operation.operation(),
+                    )
+                    info = res.get("data", {})
+                    messages.success(
+                        request,
+                        f"Random attendance (85%–95%) marked for {info.get('students', 0)} student(s) across {info.get('sessions', 0)} eligible session(s).",
+                    )
+                    return redirect(request.path + ("?session=" + request.POST["session_id"] if request.POST.get("session_id") else ""))
                 cells = [
                     {"enrollment_id": key[5:], "status": value}
                     for key, value in request.POST.items()
@@ -419,7 +449,7 @@ def workspace(request, register_id, tab):
                     save_marks(
                         request.user,
                         register.pk,
-                        rows=[{key: form.cleaned_data[key] for key in ["usn", *KEYS]}],
+                        rows=[{key: form.cleaned_data[key] for key in ["usn", *(k for k in ALL_KEYS if k in form.cleaned_data)]}],
                         **op,
                     )
                 elif tab == "exports":
@@ -610,7 +640,9 @@ def workspace(request, register_id, tab):
                     )
                 )
     elif tab == "marks":
-        context["headings"] = ["USN", "Name", *KEYS, "Result"]
+        rule = register.marking_rule.definition if hasattr(register, "marking_rule") else default_rule()
+        active_keys = active_assessment_keys(rule)
+        context["headings"] = ["USN", "Name", *active_keys, "Result"]
         context["rows"] = []
         for student in register.students.prefetch_related("marks"):
             marks = {
@@ -621,16 +653,16 @@ def workspace(request, register_id, tab):
                 "AB"
                 if marks.get(k, {}).get("status") == "absent"
                 else marks.get(k, {}).get("value", "—")
-                for k in KEYS
+                for k in active_keys
             ]
             score = (
-                calculate_score(register.marking_rule.definition, marks)
+                calculate_score(rule, marks)
                 if hasattr(register, "marking_rule")
                 else None
             )
             context["rows"].append(
                 (
-                    "",
+                    str(student.pk),
                     [
                         student.usn,
                         student.name,
@@ -879,6 +911,45 @@ def parse_timetable_upload(request, register_id):
                     {"status": "error", "message": f"Image recognition failed: {e}"},
                     status=400,
                 )
+        elif filename.endswith(".docx"):
+            try:
+                parsed = parse_timetable_from_docx(
+                    uploaded_file,
+                    subject_filter=subject_filter,
+                    term_start=register.term_start,
+                    term_end=register.term_end,
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "slots": parsed.get("slots", []),
+                        "all_slots": parsed.get("all_slots", []),
+                        "detected_subjects": parsed.get("detected_subjects", []),
+                        "total": parsed.get("total_extracted", len(parsed.get("slots", []))),
+                        "filter_matched": parsed.get("filter_matched", True),
+                        "raw_text": parsed.get("raw_text", "")[:3000],
+                        "subject_filter": subject_filter,
+                    }
+                )
+            except ServerOcrUnavailableError:
+                return JsonResponse(
+                    {
+                        "status": "error",
+                        "message": "This Word file contains only an embedded image. Please save/upload the image directly or export the Word file as PDF.",
+                    },
+                    status=400,
+                )
+            except Exception as e:
+                logger.exception("Word timetable extraction failed")
+                return JsonResponse({"status": "error", "message": f"Could not read Word document: {e}"}, status=400)
+        elif filename.endswith(".doc"):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Legacy .doc format is not supported. Please save the file as .docx or .pdf and upload again.",
+                },
+                status=400,
+            )
         elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
             try:
                 extracted = uploaded_file.read().decode("utf-8", errors="ignore")
@@ -1078,6 +1149,7 @@ def parse_holiday_upload(request, register_id):
         return JsonResponse({"status": "error", "message": str(e)}, status=404)
 
     from scheduling.holiday_parser import (
+        parse_holidays_from_docx,
         parse_holidays_from_image,
         parse_holidays_from_ocr_payload,
         parse_holidays_text,
@@ -1140,6 +1212,37 @@ def parse_holiday_upload(request, register_id):
                 return JsonResponse({"status": "needs_client_ocr"})
             except Exception as e:
                 return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
+        elif filename.endswith(".docx"):
+            try:
+                parsed = parse_holidays_from_docx(
+                    uploaded_file, term_start=register.term_start, term_end=register.term_end
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "holidays": parsed.get("holidays", []),
+                        "total": parsed.get("total", 0),
+                        "raw_text": parsed.get("raw_text", "")[:2500],
+                    }
+                )
+            except ServerOcrUnavailableError:
+                return JsonResponse(
+                    {
+                        "status": "error",
+                        "message": "This Word file contains only an embedded image. Please upload the image directly or export as PDF.",
+                    },
+                    status=400,
+                )
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Could not read Word document: {e}"}, status=400)
+        elif filename.endswith(".doc"):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Legacy .doc format is not supported. Please save the file as .docx or .pdf and upload again.",
+                },
+                status=400,
+            )
         elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
             extracted = uploaded_file.read().decode("utf-8", errors="ignore")
             raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
@@ -1403,6 +1506,7 @@ def parse_holiday_upload(request, register_id):
         return JsonResponse({"status": "error", "message": str(e)}, status=404)
 
     from scheduling.holiday_parser import (
+        parse_holidays_from_docx,
         parse_holidays_from_image,
         parse_holidays_from_ocr_payload,
         parse_holidays_text,
@@ -1465,6 +1569,37 @@ def parse_holiday_upload(request, register_id):
                 return JsonResponse({"status": "needs_client_ocr"})
             except Exception as e:
                 return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
+        elif filename.endswith(".docx"):
+            try:
+                parsed = parse_holidays_from_docx(
+                    uploaded_file, term_start=register.term_start, term_end=register.term_end
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "holidays": parsed.get("holidays", []),
+                        "total": parsed.get("total", 0),
+                        "raw_text": parsed.get("raw_text", "")[:2500],
+                    }
+                )
+            except ServerOcrUnavailableError:
+                return JsonResponse(
+                    {
+                        "status": "error",
+                        "message": "This Word file contains only an embedded image. Please upload the image directly or export as PDF.",
+                    },
+                    status=400,
+                )
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Could not read Word document: {e}"}, status=400)
+        elif filename.endswith(".doc"):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Legacy .doc format is not supported. Please save the file as .docx or .pdf and upload again.",
+                },
+                status=400,
+            )
         elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
             extracted = uploaded_file.read().decode("utf-8", errors="ignore")
             raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
@@ -1635,6 +1770,7 @@ def parse_holiday_upload(request, register_id):
         return JsonResponse({"status": "error", "message": str(e)}, status=404)
 
     from scheduling.holiday_parser import (
+        parse_holidays_from_docx,
         parse_holidays_from_image,
         parse_holidays_from_ocr_payload,
         parse_holidays_text,
@@ -1697,6 +1833,37 @@ def parse_holiday_upload(request, register_id):
                 return JsonResponse({"status": "needs_client_ocr"})
             except Exception as e:
                 return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
+        elif filename.endswith(".docx"):
+            try:
+                parsed = parse_holidays_from_docx(
+                    uploaded_file, term_start=register.term_start, term_end=register.term_end
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "holidays": parsed.get("holidays", []),
+                        "total": parsed.get("total", 0),
+                        "raw_text": parsed.get("raw_text", "")[:2500],
+                    }
+                )
+            except ServerOcrUnavailableError:
+                return JsonResponse(
+                    {
+                        "status": "error",
+                        "message": "This Word file contains only an embedded image. Please upload the image directly or export as PDF.",
+                    },
+                    status=400,
+                )
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Could not read Word document: {e}"}, status=400)
+        elif filename.endswith(".doc"):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Legacy .doc format is not supported. Please save the file as .docx or .pdf and upload again.",
+                },
+                status=400,
+            )
         elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
             extracted = uploaded_file.read().decode("utf-8", errors="ignore")
             raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted
@@ -1960,6 +2127,7 @@ def parse_holiday_upload(request, register_id):
         return JsonResponse({"status": "error", "message": str(e)}, status=404)
 
     from scheduling.holiday_parser import (
+        parse_holidays_from_docx,
         parse_holidays_from_image,
         parse_holidays_from_ocr_payload,
         parse_holidays_text,
@@ -2022,6 +2190,37 @@ def parse_holiday_upload(request, register_id):
                 return JsonResponse({"status": "needs_client_ocr"})
             except Exception as e:
                 return JsonResponse({"status": "error", "message": f"Image recognition failed: {e}"}, status=400)
+        elif filename.endswith(".docx"):
+            try:
+                parsed = parse_holidays_from_docx(
+                    uploaded_file, term_start=register.term_start, term_end=register.term_end
+                )
+                return JsonResponse(
+                    {
+                        "status": "ok",
+                        "holidays": parsed.get("holidays", []),
+                        "total": parsed.get("total", 0),
+                        "raw_text": parsed.get("raw_text", "")[:2500],
+                    }
+                )
+            except ServerOcrUnavailableError:
+                return JsonResponse(
+                    {
+                        "status": "error",
+                        "message": "This Word file contains only an embedded image. Please upload the image directly or export as PDF.",
+                    },
+                    status=400,
+                )
+            except Exception as e:
+                return JsonResponse({"status": "error", "message": f"Could not read Word document: {e}"}, status=400)
+        elif filename.endswith(".doc"):
+            return JsonResponse(
+                {
+                    "status": "error",
+                    "message": "Legacy .doc format is not supported. Please save the file as .docx or .pdf and upload again.",
+                },
+                status=400,
+            )
         elif any(filename.endswith(ext) for ext in [".txt", ".csv", ".tsv"]):
             extracted = uploaded_file.read().decode("utf-8", errors="ignore")
             raw_text = f"{raw_text}\n{extracted}".strip() if raw_text else extracted

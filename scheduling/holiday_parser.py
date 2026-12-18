@@ -14,7 +14,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .ocr_utils import ServerOcrUnavailableError, run_tesseract_tsv
 from .timetable_parser import (
+    _iter_docx_tables_recursive,
     _preprocess_image_for_ocr,
+    extract_largest_image_from_docx,
+    extract_text_from_docx,
     extract_text_from_pdf,
 )
 
@@ -435,3 +438,149 @@ def parse_holidays_from_ocr_payload(
         return parse_holidays_text(raw_text, term_start=term_start, term_end=term_end)
 
     return {"status": "ok", "holidays": holidays, "total": len(holidays), "raw_text": raw_text}
+
+
+def parse_holidays_from_docx(
+    file_bytes_or_stream,
+    *,
+    term_start: Optional[date] = None,
+    term_end: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Extract holidays from a .docx Calendar of Events table, text notice, or embedded image."""
+    try:
+        from docx import Document
+    except ImportError as exc:
+        raise ValueError("python-docx is not available for Word document processing.") from exc
+
+    raw_bytes = (
+        file_bytes_or_stream
+        if isinstance(file_bytes_or_stream, bytes)
+        else file_bytes_or_stream.read()
+    )
+    doc = Document(io.BytesIO(raw_bytes))
+    raw_text = extract_text_from_docx(raw_bytes)
+
+    found: Dict[date, str] = {}
+    holiday_cell_pat = re.compile(r"\b(\d{1,2})\s*\*?\s*(DH|H)\b", re.IGNORECASE)
+    day_num_pat = re.compile(r"\b(\d{1,2})\b")
+    act_pat = re.compile(r"(\d{1,2})\s*(?:[-–—.]|\s)\s*([A-Za-z][A-Za-z\s&/'.()-]{2,})")
+
+    for table in _iter_docx_tables_recursive(doc.tables):
+        grid: List[List[str]] = []
+        for row in table.rows:
+            grid.append([re.sub(r"\s+", " ", (c.text or "").strip()) for c in row.cells])
+        if len(grid) < 3:
+            continue
+
+        # Locate Month column and Mon..Sat columns from header rows
+        month_col = None
+        day_cols: List[int] = []
+        act_col = None
+        header_end = 0
+        for r_idx, r_cells in enumerate(grid[:3]):
+            row_is_header = False
+            for c_idx, txt in enumerate(r_cells):
+                up = txt.upper()
+                if "MONTH" in up and month_col is None:
+                    month_col = c_idx
+                    row_is_header = True
+                if any(d in up for d in ("MON", "TUE", "WED", "THU", "FRI", "SAT")):
+                    if c_idx not in day_cols:
+                        day_cols.append(c_idx)
+                    row_is_header = True
+                if "ACTIVIT" in up and act_col is None:
+                    act_col = c_idx
+                    row_is_header = True
+            if row_is_header:
+                header_end = r_idx + 1
+
+        if month_col is None and len(day_cols) < 3:
+            # Fallback: detect rows where col 1 is a month name
+            has_month_rows = any(
+                len(r) >= 8 and any(p in MONTH_MAP for p in re.split(r"[/\s-]+", r[1].upper()))
+                for r in grid[:5]
+            )
+            if not has_month_rows:
+                continue
+            month_col = 1
+            day_cols = [2, 3, 4, 5, 6, 7]
+            act_col = len(grid[0]) - 1
+            header_end = 1
+
+        if not day_cols:
+            day_cols = list(range(month_col + 1, min(month_col + 7, len(grid[0]))))
+        day_cols = sorted(day_cols)
+        if act_col is None:
+            act_col = len(grid[0]) - 1
+
+        for r_cells in grid[header_end:]:
+            if month_col >= len(r_cells):
+                continue
+            month_tokens = [
+                MONTH_MAP[p]
+                for p in re.split(r"[/\s-]+", r_cells[month_col].upper())
+                if p in MONTH_MAP
+            ]
+            if not month_tokens:
+                continue
+
+            act_text = r_cells[act_col] if act_col < len(r_cells) else ""
+            act_reasons: Dict[int, str] = {}
+            for m_act in act_pat.finditer(act_text):
+                d_num = int(m_act.group(1))
+                r_txt = m_act.group(2).strip(" -–—.,")
+                if 1 <= d_num <= 31 and r_txt:
+                    act_reasons[d_num] = r_txt
+
+            prev_day = 0
+            month_idx = 0
+            for c_idx in day_cols:
+                if c_idx >= len(r_cells):
+                    continue
+                cell_txt = r_cells[c_idx]
+                if not cell_txt:
+                    continue
+                m_num = day_num_pat.search(cell_txt)
+                if not m_num:
+                    continue
+                day_val = int(m_num.group(1))
+                if not (1 <= day_val <= 31):
+                    continue
+                if prev_day and day_val < prev_day and month_idx + 1 < len(month_tokens):
+                    month_idx += 1
+                prev_day = day_val
+
+                m_hol = holiday_cell_pat.search(cell_txt)
+                if not m_hol:
+                    continue
+                marker = m_hol.group(2).upper()
+                month_val = month_tokens[month_idx]
+                yr = _infer_year_for_month(month_val, raw_text, term_start, term_end)
+                try:
+                    hol_date = date(yr, month_val, day_val)
+                except ValueError:
+                    continue
+                default_reason = "Declared Holiday" if marker == "DH" else "Holiday"
+                found[hol_date] = _clean_activity_reason(act_reasons[day_val]) if day_val in act_reasons else default_reason
+
+    if found:
+        holidays = [
+            {
+                "start_date": d.isoformat(),
+                "end_date": d.isoformat(),
+                "reason": found[d],
+            }
+            for d in sorted(found)
+        ]
+        return {"status": "ok", "holidays": holidays, "total": len(holidays), "raw_text": raw_text}
+
+    if raw_text:
+        text_res = parse_holidays_text(raw_text, term_start=term_start, term_end=term_end)
+        if text_res.get("holidays"):
+            return text_res
+
+    img_bytes = extract_largest_image_from_docx(raw_bytes)
+    if img_bytes and len(img_bytes) > 4096:
+        return parse_holidays_from_image(img_bytes, term_start=term_start, term_end=term_end)
+
+    return {"status": "ok", "holidays": [], "total": 0, "raw_text": raw_text}

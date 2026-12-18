@@ -33,6 +33,16 @@ def build_export_snapshot(actor, register_id, *, through, draft):
         key=lambda s: (s.date, s.start_time, str(s.pk)),
     )
     rule = register.marking_rule.definition if hasattr(register, "marking_rule") else default_rule()
+    assign_comp = next(
+        (c for c in rule.get("components", []) if c.get("id") == "assignments"),
+        rule["components"][0] if rule.get("components") else None,
+    )
+    test_comp = next(
+        (c for c in rule.get("components", []) if c.get("id") == "tests"),
+        rule["components"][1] if len(rule.get("components", [])) > 1 else None,
+    )
+    act_comp = next((c for c in rule.get("components", []) if c.get("id") == "activity"), None)
+    other_comp = next((c for c in rule.get("components", []) if c.get("id") == "other"), None)
     warnings = (
         [] if hasattr(register, "marking_rule") else ["Assessment rules have not been confirmed."]
     )
@@ -91,10 +101,51 @@ def build_export_snapshot(actor, register_id, *, through, draft):
                 display(result["rounded"]),
             ]
         )
+        dyn_cells = []
+        if assign_comp and decimal(assign_comp.get("weight_percent", 0)) > 0:
+            for ak in assign_comp.get("assessment_keys", []):
+                dyn_cells.append({"value": raw(ak), "mark_key": ak, "is_editable": True, "is_att": False, "below_85": False})
+            dyn_cells.append({"value": display(result["contributions"].get("assignments")), "mark_key": "", "is_editable": False, "is_att": False, "below_85": False})
+        if act_comp and decimal(act_comp.get("weight_percent", 0)) > 0:
+            c_keys = act_comp.get("assessment_keys", [])
+            for ck in c_keys:
+                dyn_cells.append({"value": raw(ck), "mark_key": ck, "is_editable": True, "is_att": False, "below_85": False})
+            if len(c_keys) > 1:
+                dyn_cells.append({"value": display(result["contributions"].get("activity")), "mark_key": "", "is_editable": False, "is_att": False, "below_85": False})
+        if other_comp and decimal(other_comp.get("weight_percent", 0)) > 0:
+            for ok in other_comp.get("assessment_keys", []):
+                dyn_cells.append({"value": raw(ok), "mark_key": ok, "is_editable": True, "is_att": False, "below_85": False})
+        t_keys = test_comp.get("assessment_keys", ["T1", "T2", "T3"]) if test_comp and decimal(test_comp.get("weight_percent", 0)) > 0 else []
+        for tk in t_keys:
+            num = int(tk[1:]) if tk[1:].isdigit() else 1
+            test = tests.get(num)
+            pct = None
+            if test and test.date <= through and test.status == "conducted":
+                pct = summary_sets[test.date][str(student.pk)]["percentage"]
+            dyn_cells.append({
+                "value": display(pct),
+                "mark_key": "",
+                "is_editable": False,
+                "is_att": True,
+                "below_85": pct is not None and float(pct) < 85.0,
+            })
+            dyn_cells.append({"value": raw(tk), "mark_key": tk, "is_editable": True, "is_att": False, "below_85": False})
+        final_pct = summary["percentage"]
+        dyn_cells.append({
+            "value": display(final_pct),
+            "mark_key": "",
+            "is_editable": False,
+            "is_att": True,
+            "below_85": final_pct is not None and float(final_pct) < 85.0,
+        })
+        dyn_cells.append({"value": display(result["contributions"].get("tests")), "mark_key": "", "is_editable": False, "is_att": False, "below_85": False})
+        dyn_cells.append({"value": display(result["rounded"]), "mark_key": "", "is_editable": False, "is_att": False, "below_85": False})
+
         assessments[str(student.pk)] = {
             "raw_marks": marks,
             **result,
             "display": values,
+            "dynamic_display": dyn_cells,
             "final_result": result["rounded"],
         }
     totals = {}
@@ -249,6 +300,42 @@ def build_export_snapshot(actor, register_id, *, through, draft):
         (test_preview, f"/{maxima['test']}"),
         ("Overall", f"/{maxima['overall']}"),
     ]
+    act_comp = next((c for c in rule.get("components", []) if c.get("id") == "activity"), None)
+    other_comp = next((c for c in rule.get("components", []) if c.get("id") == "other"), None)
+    dyn_groups = []
+    dyn_subheaders = []
+    if assign_comp and decimal(assign_comp.get("weight_percent", 0)) > 0:
+        a_keys = assign_comp.get("assessment_keys", [])
+        dyn_groups.append({"title": f"ASSIGNMENT MARKS ({maxima['assignment']})", "colspan": len(a_keys) + 1})
+        for ak in a_keys:
+            dyn_subheaders.append({"label": ak, "max": f"/{format_clean_num(maxima.get(ak, '25'))}"})
+        dyn_subheaders.append({"label": "Avg", "max": f"({maxima['assignment']})"})
+    if act_comp and decimal(act_comp.get("weight_percent", 0)) > 0:
+        c_keys = act_comp.get("assessment_keys", [])
+        act_max = format_clean_num(decimal(rule["final_maximum"]) * decimal(act_comp["weight_percent"]) / 100)
+        dyn_groups.append({"title": f"ACTIVITY ({act_max})", "colspan": len(c_keys) + (1 if len(c_keys) > 1 else 0)})
+        for idx_c, ck in enumerate(c_keys, 1):
+            dyn_subheaders.append({"label": f"Act {idx_c}" if len(c_keys) > 1 else "Activity", "max": f"/{format_clean_num(maxima.get(ck, '10'))}"})
+        if len(c_keys) > 1:
+            dyn_subheaders.append({"label": "Avg", "max": f"({act_max})"})
+    if other_comp and decimal(other_comp.get("weight_percent", 0)) > 0:
+        o_keys = other_comp.get("assessment_keys", ["O1"])
+        o_label = other_comp.get("label", "Other")
+        o_max = format_clean_num(decimal(rule["final_maximum"]) * decimal(other_comp["weight_percent"]) / 100)
+        dyn_groups.append({"title": f"{o_label.upper()} ({o_max})", "colspan": len(o_keys)})
+        for ok in o_keys:
+            dyn_subheaders.append({"label": o_label, "max": f"/{format_clean_num(maxima.get(ok, '10'))}"})
+    roman = {1: "I", 2: "II", 3: "III"}
+    t_keys = test_comp.get("assessment_keys", ["T1", "T2", "T3"]) if test_comp and decimal(test_comp.get("weight_percent", 0)) > 0 else []
+    for tk in t_keys:
+        t_num = int(tk[1:]) if tk[1:].isdigit() else 1
+        dyn_groups.append({"title": f"{roman.get(t_num, str(t_num))} TEST", "colspan": 2})
+        dyn_subheaders.append({"label": "ATT%", "max": "Min 85%"})
+        dyn_subheaders.append({"label": "Marks", "max": f"({format_clean_num(maxima.get(tk, '25'))})"})
+    dyn_groups.append({"title": "FINAL", "colspan": 2})
+    dyn_subheaders.append({"label": "ATT%", "max": "Min 85%"})
+    dyn_subheaders.append({"label": "Marks", "max": f"({maxima['test']})"})
+
     snapshot = {
         "schema_version": 1,
         "export_date": through,
@@ -310,6 +397,8 @@ def build_export_snapshot(actor, register_id, *, through, draft):
             "weighted_contributions": True,
             "labels": labels,
             "preview_labels": preview_labels,
+            "dynamic_groups": dyn_groups,
+            "dynamic_subheaders": dyn_subheaders,
         },
         "timetable": {
             "effective_from": through,

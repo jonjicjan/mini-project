@@ -170,15 +170,25 @@
                     <th class="session-col-hdr">{{ forloop.counter|add:page.session_start|add:'-1' }}</th>
                     {% endfor %}
                     {% if page.kind == 'assessment' %}
-                      <th class="assess-hdr" colspan="4" rowspan="2" style="text-align: center;">ASSIGNMENT MARKS ({{ page.assessment_headers.3.1|cut:'/' }})</th>
-                      <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">I TEST</th>
-                      <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">II TEST</th>
-                      <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">III TEST</th>
-                      <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">FINAL</th>
-                      <th class="assess-hdr" rowspan="3" style="text-align: center;">
-                        <div class="assess-title">FINAL<br>AVG</div>
-                        <div class="assess-max">({{ page.assessment_headers.12.1|cut:'/' }})</div>
-                      </th>
+                      {% if page.dynamic_groups %}
+                        {% for grp in page.dynamic_groups %}
+                        <th class="assess-hdr" colspan="{{ grp.colspan }}" rowspan="2" style="text-align: center;">{{ grp.title }}</th>
+                        {% endfor %}
+                        <th class="assess-hdr" rowspan="3" style="text-align: center;">
+                          <div class="assess-title">FINAL<br>AVG</div>
+                          <div class="assess-max">({{ page.maxima.overall|default:'50' }})</div>
+                        </th>
+                      {% else %}
+                        <th class="assess-hdr" colspan="4" rowspan="2" style="text-align: center;">ASSIGNMENT MARKS ({{ page.assessment_headers.3.1|cut:'/' }})</th>
+                        <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">I TEST</th>
+                        <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">II TEST</th>
+                        <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">III TEST</th>
+                        <th class="assess-hdr" colspan="2" rowspan="2" style="text-align: center;">FINAL</th>
+                        <th class="assess-hdr" rowspan="3" style="text-align: center;">
+                          <div class="assess-title">FINAL<br>AVG</div>
+                          <div class="assess-max">({{ page.assessment_headers.12.1|cut:'/' }})</div>
+                        </th>
+                      {% endif %}
                     {% endif %}
                   </tr>
 
@@ -199,18 +209,24 @@
                     </th>
                     {% endfor %}
                     {% if page.kind == 'assessment' %}
-                      <th class="assess-hdr">A1<div class="assess-max">{{ page.assessment_headers.0.1 }}</div></th>
-                      <th class="assess-hdr">A2<div class="assess-max">{{ page.assessment_headers.1.1 }}</div></th>
-                      <th class="assess-hdr">A3<div class="assess-max">{{ page.assessment_headers.2.1 }}</div></th>
-                      <th class="assess-hdr">Avg<div class="assess-max">({{ page.assessment_headers.3.1|cut:'/' }})</div></th>
-                      <th class="assess-hdr">ATT%</th>
-                      <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.5.1|cut:'/' }})</div></th>
-                      <th class="assess-hdr">ATT%</th>
-                      <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.7.1|cut:'/' }})</div></th>
-                      <th class="assess-hdr">ATT%</th>
-                      <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.9.1|cut:'/' }})</div></th>
-                      <th class="assess-hdr">ATT%</th>
-                      <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.11.1|cut:'/' }})</div></th>
+                      {% if page.dynamic_subheaders %}
+                        {% for sh in page.dynamic_subheaders %}
+                        <th class="assess-hdr">{{ sh.label }}<div class="assess-max">{{ sh.max }}</div></th>
+                        {% endfor %}
+                      {% else %}
+                        <th class="assess-hdr">A1<div class="assess-max">{{ page.assessment_headers.0.1 }}</div></th>
+                        <th class="assess-hdr">A2<div class="assess-max">{{ page.assessment_headers.1.1 }}</div></th>
+                        <th class="assess-hdr">A3<div class="assess-max">{{ page.assessment_headers.2.1 }}</div></th>
+                        <th class="assess-hdr">Avg<div class="assess-max">({{ page.assessment_headers.3.1|cut:'/' }})</div></th>
+                        <th class="assess-hdr">ATT%</th>
+                        <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.5.1|cut:'/' }})</div></th>
+                        <th class="assess-hdr">ATT%</th>
+                        <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.7.1|cut:'/' }})</div></th>
+                        <th class="assess-hdr">ATT%</th>
+                        <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.9.1|cut:'/' }})</div></th>
+                        <th class="assess-hdr">ATT%</th>
+                        <th class="assess-hdr">Marks<div class="assess-max">({{ page.assessment_headers.11.1|cut:'/' }})</div></th>
+                      {% endif %}
                     {% endif %}
                   </tr>
                 </thead>
@@ -230,19 +246,27 @@
                     {% endfor %}
 
                     {% if page.kind == 'assessment' %}
-                      {% for val in srow.assessments %}
-                      <td class="assess-val-cell {% if val == 'AB' %}absence-mark{% endif %} {% if srow.usn and forloop.counter0 in '0,1,2,5,7,9' %}{% endif %}{% if srow.usn %}{% if forloop.counter0 == 0 or forloop.counter0 == 1 or forloop.counter0 == 2 or forloop.counter0 == 5 or forloop.counter0 == 7 or forloop.counter0 == 9 %}preview-editable preview-mark-cell{% endif %}{% endif %}"
-                          data-mark-idx="{{ forloop.counter0 }}"
-                          {% if srow.usn %}
-                            {% if forloop.counter0 == 0 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="A1"
-                            {% elif forloop.counter0 == 1 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="A2"
-                            {% elif forloop.counter0 == 2 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="A3"
-                            {% elif forloop.counter0 == 5 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="T1"
-                            {% elif forloop.counter0 == 7 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="T2"
-                            {% elif forloop.counter0 == 9 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="T3"
-                            {% endif %}
-                          {% endif %}>{{ val }}</td>
-                      {% endfor %}
+                      {% if srow.dynamic_assessments %}
+                        {% for dcell in srow.dynamic_assessments %}
+                        <td class="assess-val-cell {% if dcell.value == 'AB' %}absence-mark{% endif %} {% if dcell.below_85 %}absence-mark{% endif %} {% if srow.usn and dcell.is_editable %}preview-editable preview-mark-cell{% endif %}"
+                            {% if dcell.below_85 %}title="Below 85% cumulative attendance requirement"{% endif %}
+                            {% if srow.usn and dcell.is_editable and dcell.mark_key %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="{{ dcell.mark_key }}"{% endif %}>{{ dcell.value }}</td>
+                        {% endfor %}
+                      {% else %}
+                        {% for val in srow.assessments %}
+                        <td class="assess-val-cell {% if val == 'AB' %}absence-mark{% endif %} {% if srow.usn and forloop.counter0 in '0,1,2,5,7,9' %}{% endif %}{% if srow.usn %}{% if forloop.counter0 == 0 or forloop.counter0 == 1 or forloop.counter0 == 2 or forloop.counter0 == 5 or forloop.counter0 == 7 or forloop.counter0 == 9 %}preview-editable preview-mark-cell{% endif %}{% endif %}"
+                            data-mark-idx="{{ forloop.counter0 }}"
+                            {% if srow.usn %}
+                              {% if forloop.counter0 == 0 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="A1"
+                              {% elif forloop.counter0 == 1 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="A2"
+                              {% elif forloop.counter0 == 2 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="A3"
+                              {% elif forloop.counter0 == 5 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="T1"
+                              {% elif forloop.counter0 == 7 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="T2"
+                              {% elif forloop.counter0 == 9 %}data-edit-mark-usn="{{ srow.usn }}" data-edit-mark-key="T3"
+                              {% endif %}
+                            {% endif %}>{{ val }}</td>
+                        {% endfor %}
+                      {% endif %}
                     {% endif %}
                   </tr>
                   {% endfor %}

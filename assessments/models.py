@@ -14,7 +14,8 @@ class Mark(models.Model):
         "registers.Enrollment", on_delete=models.PROTECT, related_name="marks"
     )
     assessment_key = models.CharField(
-        max_length=2, choices=[(k, k) for k in ["A1", "A2", "A3", "T1", "T2", "T3"]]
+        max_length=2,
+        choices=[(k, k) for k in ["A1", "A2", "A3", "T1", "T2", "T3", "C1", "C2", "C3", "O1"]],
     )
     value = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     status = models.CharField(

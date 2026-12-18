@@ -89,8 +89,10 @@ def prepare_booklet_preview(snapshot: dict) -> dict:
                 if leaf.kind == "assessment":
                     st_assess = assessments_data["students"].get(st_id, {})
                     display_vals = st_assess.get("display", [""] * 13) if final_batch else [""] * 13
+                    dyn_vals = st_assess.get("dynamic_display", []) if final_batch else []
                 else:
                     display_vals = []
+                    dyn_vals = []
 
                 row_cell_pairs = [
                     {"session_id": s.get("id", ""), "val": st_cells.get(s.get("id", ""), "")}
@@ -104,9 +106,11 @@ def prepare_booklet_preview(snapshot: dict) -> dict:
                     "cells": row_cells,
                     "cell_pairs": row_cell_pairs,
                     "assessments": display_vals,
+                    "dynamic_assessments": dyn_vals,
                 })
             else:
                 # Blank filler row to maintain fixed capacity
+                dyn_len = len(assessments_data.get("dynamic_subheaders", [])) + 1 if assessments_data.get("dynamic_subheaders") else 13
                 student_rows.append({
                     "serial": "",
                     "usn": "",
@@ -114,6 +118,7 @@ def prepare_booklet_preview(snapshot: dict) -> dict:
                     "cells": ["" for _ in selected_sessions],
                     "cell_pairs": [{"session_id": "", "val": ""} for _ in selected_sessions],
                     "assessments": ["" for _ in range(13)] if leaf.kind == "assessment" else [],
+                    "dynamic_assessments": [{"value": "", "mark_key": "", "is_editable": False, "is_att": False, "below_85": False} for _ in range(dyn_len)] if leaf.kind == "assessment" else [],
                 })
 
         # Assessment headers & maxima
@@ -157,6 +162,8 @@ def prepare_booklet_preview(snapshot: dict) -> dict:
             "col_present": col_present,
             "col_absent": col_absent,
             "assessment_headers": assessment_headers,
+            "dynamic_groups": assessments_data.get("dynamic_groups", []) if leaf.kind == "assessment" else [],
+            "dynamic_subheaders": assessments_data.get("dynamic_subheaders", []) if leaf.kind == "assessment" else [],
             "maxima": assessments_data.get("maxima", {}),
         })
         page_num += 1

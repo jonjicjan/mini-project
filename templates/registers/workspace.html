@@ -284,11 +284,11 @@
 
   <!-- Drag & Drop Zone -->
   <div id="tt-dropzone" style="border: 2px dashed #059669; background: white; border-radius: 12px; padding: 32px 20px; text-align: center; cursor: pointer; transition: all 0.2s ease-in-out; margin-bottom: 16px;">
-    <input type="file" id="tt-file-input" accept=".pdf,image/png,image/jpeg,image/jpg,image/webp,.csv,.tsv,.txt" style="display: none;">
+    <input type="file" id="tt-file-input" accept=".pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg,image/jpg,image/webp,.csv,.tsv,.txt" style="display: none;">
     <div id="tt-dropzone-prompt">
       <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="1.8" style="margin-bottom: 10px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
       <p style="margin: 0 0 6px 0; font-weight: 700; font-size: 15px; color: #065f46;">Click to upload or drag & drop your timetable file here</p>
-      <p style="margin: 0; font-size: 12px; color: #059669;">Supported formats: <strong>PDF documents, PNG, JPG, JPEG, WebP</strong> images</p>
+      <p style="margin: 0; font-size: 12px; color: #059669;">Supported formats: <strong>Word (.docx), PDF, PNG, JPG, JPEG, WebP</strong></p>
     </div>
     <div id="tt-file-info" style="display: none; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap;">
       <div id="tt-preview-thumb-box" style="display: none; width: 60px; height: 60px; border-radius: 8px; overflow: hidden; border: 1px solid #d1fae5;">
@@ -1308,6 +1308,9 @@ document.addEventListener("DOMContentLoaded", function() {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
         <span>Complete Class (Mark Present)</span>
       </button>
+      <button class="button secondary" name="action" value="random_attendance" type="submit" formnovalidate onclick="return confirm('Mark random attendance (85%–95%) for all students across eligible sessions up to today?');" title="Automatically marks all eligible sessions up to today so each student maintains 85%–95% cumulative attendance.">
+        <span>🎲 Random Attendance (85%–95%)</span>
+      </button>
     </div>
     {% endif %}
   </form>
@@ -1461,7 +1464,7 @@ document.addEventListener("DOMContentLoaded", function() {
   <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 14px;">
     <div>
       <label for="holiday-file-input" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;">Calendar Image / PDF / Text File:</label>
-      <input type="file" id="holiday-file-input" accept=".png,.jpg,.jpeg,.webp,.bmp,.pdf,.txt,.csv,.tsv">
+      <input type="file" id="holiday-file-input" accept=".png,.jpg,.jpeg,.webp,.bmp,.pdf,.docx,.txt,.csv,.tsv">
     </div>
     <div>
       <label for="holiday-raw-text" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px;">Or Paste Holiday Lines (optional):</label>

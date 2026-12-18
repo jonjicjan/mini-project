@@ -1,4 +1,5 @@
 import json
+import uuid
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -7,6 +8,7 @@ from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from assessments.services import save_rule
 from core.errors import DomainError
 
 from .forms import ArchiveForm, RegisterForm
@@ -66,9 +68,18 @@ def setup(request, register_id=None):
                     )
                     result_id = register.pk
                 else:
-                    result_id = create_register(
+                    created = create_register(
                         request.user, values=form.values(), **form.operation()
-                    )["data"]["id"]
+                    )
+                    result_id = created["data"]["id"]
+                    created_rev = created["data"]["revision"]
+                    save_rule(
+                        request.user,
+                        result_id,
+                        definition=form.rule_definition(),
+                        expected_revision=created_rev,
+                        request_id=str(uuid.uuid4()),
+                    )
                 messages.success(request, "Register saved.")
                 return redirect("register-setup", register_id=result_id)
             except DomainError as error:

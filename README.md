@@ -129,7 +129,7 @@ of copying a file:
 export REGISTER_DATABASE_URL="postgresql://user:password@localhost:5432/register"
 ```
 
----
+--- 
 
 ## End-to-End Faculty Workflow
 
@@ -293,3 +293,37 @@ To restore records from an existing backup ZIP:
 
 ## License & Institutional Context
 Developed for **K.S. Institute of Technology (KSIT)** and affiliated technical education colleges. Designed to satisfy university audit and academic inspection criteria under the Visvesvaraya Technological University (VTU) curriculum framework.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

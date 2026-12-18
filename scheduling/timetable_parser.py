@@ -276,6 +276,342 @@ def extract_text_from_pdf(file_bytes_or_stream) -> str:
     return "\n".join(text_chunks)
 
 
+def _iter_docx_tables_recursive(tables):
+    """Yield every table in a python-docx table list, including nested tables inside cells."""
+    for table in tables:
+        yield table
+        seen_cells = set()
+        for row in table.rows:
+            for cell in row.cells:
+                tc_id = id(cell._tc)
+                if tc_id in seen_cells:
+                    continue
+                seen_cells.add(tc_id)
+                if cell.tables:
+                    yield from _iter_docx_tables_recursive(cell.tables)
+
+
+def _extract_docx_textbox_lines(root_element) -> List[str]:
+    """Extract paragraph text from Word text boxes / drawing shapes (w:txbxContent)."""
+    lines: List[str] = []
+    if root_element is None:
+        return lines
+    for p in root_element.xpath(".//w:txbxContent//w:p"):
+        text = "".join(p.xpath(".//w:t/text()")).strip()
+        if text:
+            lines.append(re.sub(r"\s+", " ", text))
+    return lines
+
+
+def extract_text_from_docx(file_bytes_or_stream) -> str:
+    """Extract paragraphs, headers/footers, textboxes, and nested tables from a .docx file."""
+    try:
+        from docx import Document
+    except ImportError as exc:
+        raise ValueError("python-docx is not available for Word document processing.") from exc
+
+    if isinstance(file_bytes_or_stream, bytes):
+        stream = io.BytesIO(file_bytes_or_stream)
+    else:
+        if hasattr(file_bytes_or_stream, "seek"):
+            file_bytes_or_stream.seek(0)
+        stream = file_bytes_or_stream
+
+    doc = Document(stream)
+    chunks: List[str] = []
+
+    for section in doc.sections:
+        for container in (section.header, section.footer):
+            for para in container.paragraphs:
+                txt = (para.text or "").strip()
+                if txt:
+                    chunks.append(txt)
+            for tbl in _iter_docx_tables_recursive(container.tables):
+                for row in tbl.rows:
+                    cells = [re.sub(r"\s+", " ", (c.text or "").strip()) for c in row.cells]
+                    if any(cells):
+                        chunks.append("\t".join(cells))
+
+    for para in doc.paragraphs:
+        txt = (para.text or "").strip()
+        if txt:
+            chunks.append(txt)
+
+    chunks.extend(_extract_docx_textbox_lines(doc.element.body))
+
+    for table in _iter_docx_tables_recursive(doc.tables):
+        for row in table.rows:
+            cells = [
+                re.sub(r"\s+", " ", (cell.text or "").strip())
+                for cell in row.cells
+            ]
+            if any(cells):
+                chunks.append("\t".join(cells))
+
+    return "\n".join(chunks).strip()
+
+
+def parse_timetable_from_docx(
+    file_bytes_or_stream,
+    *,
+    subject_filter: Optional[str] = None,
+    term_start: Optional[date] = None,
+    term_end: Optional[date] = None,
+) -> Dict[str, Any]:
+    """Production-ready parser for .docx timetable documents (tables, text, and embedded images)."""
+    try:
+        from docx import Document
+    except ImportError as exc:
+        raise ValueError("python-docx is not available for Word document processing.") from exc
+
+    raw_bytes = (
+        file_bytes_or_stream
+        if isinstance(file_bytes_or_stream, bytes)
+        else file_bytes_or_stream.read()
+    )
+    doc = Document(io.BytesIO(raw_bytes))
+    raw_text = extract_text_from_docx(raw_bytes)
+
+    eff_from_str = term_start.isoformat() if term_start else ""
+    eff_to_str = term_end.isoformat() if term_end else ""
+    clean_filter = subject_filter.strip().upper() if subject_filter and subject_filter.strip() else None
+    aliases = get_subject_aliases(subject_filter, raw_text) if subject_filter else []
+
+    all_slots: List[Dict[str, Any]] = []
+    ignore_words = ("LUNCH", "BREAK", "TEA", "RECESS", "SHORT BREAK")
+
+    for table in _iter_docx_tables_recursive(doc.tables):
+        grid: List[List[str]] = []
+        for row in table.rows:
+            grid.append([re.sub(r"\s+", " ", (c.text or "").strip()) for c in row.cells])
+        if len(grid) < 2:
+            continue
+
+        # Layout A: Pick the header row with the MOST time ranges (avoids picking a row that only has Break times)
+        time_col_map: Dict[int, Tuple[time, time, str]] = {}
+        header_idx = -1
+        for r_idx, r_cells in enumerate(grid[:6]):
+            col_times: Dict[int, Tuple[time, time, str]] = {}
+            for c_idx, cell_txt in enumerate(r_cells):
+                ranges = extract_time_ranges_from_line(clean_ocr_typos(cell_txt))
+                if ranges:
+                    col_times[c_idx] = ranges[0]
+            if len(col_times) >= 2 and len(col_times) > len(time_col_map):
+                time_col_map = col_times
+                header_idx = r_idx
+
+        if time_col_map:
+            # Check if a row above header_idx has explicit period numbers (e.g. 1, 2, ..., 7)
+            col_period_labels: Dict[int, str] = {}
+            if header_idx > 0:
+                above_cells = grid[header_idx - 1]
+                for c_idx in time_col_map:
+                    if c_idx < len(above_cells):
+                        m_p = re.fullmatch(r"\s*(?:P|Period)?\s*([1-9]|10)\s*", above_cells[c_idx], re.IGNORECASE)
+                        if m_p:
+                            col_period_labels[c_idx] = m_p.group(1)
+
+            ordered_cols = sorted(time_col_map.keys())
+            for r_idx in range(header_idx + 1, len(grid)):
+                r_cells = grid[r_idx]
+                row_day = None
+                for c_idx in range(min(2, len(r_cells))):
+                    row_day = match_weekday(r_cells[c_idx])
+                    if row_day is not None:
+                        break
+                if row_day is None:
+                    continue
+
+                period_num = 0
+                for c_idx in ordered_cols:
+                    st, et, _ = time_col_map[c_idx]
+                    cell_txt = r_cells[c_idx] if c_idx < len(r_cells) else ""
+                    upper_cell = cell_txt.upper()
+                    if any(ign in upper_cell for ign in ignore_words):
+                        continue
+                    period_num += 1
+                    if not cell_txt:
+                        continue
+                    p_label = col_period_labels.get(c_idx, str(period_num))
+                    all_slots.append(
+                        {
+                            "weekday": WEEKDAY_NAMES[row_day],
+                            "period": p_label,
+                            "start_time": st.strftime("%H:%M"),
+                            "end_time": et.strftime("%H:%M"),
+                            "effective_from": eff_from_str,
+                            "effective_to": eff_to_str,
+                            "raw_cell": cell_txt,
+                        }
+                    )
+            continue
+
+        # Layout B: Weekdays in header row, time ranges in rows
+        day_col_map: Dict[int, int] = {}
+        day_header_idx = -1
+        for r_idx, r_cells in enumerate(grid[:6]):
+            d_cols: Dict[int, int] = {}
+            for c_idx, cell_txt in enumerate(r_cells):
+                d = match_weekday(cell_txt)
+                if d is not None:
+                    d_cols[c_idx] = d
+            if len(d_cols) >= 2:
+                day_col_map = d_cols
+                day_header_idx = r_idx
+                break
+
+        if day_col_map:
+            period_num = 0
+            for r_idx in range(day_header_idx + 1, len(grid)):
+                r_cells = grid[r_idx]
+                row_time = None
+                for c_idx in range(min(2, len(r_cells))):
+                    ranges = extract_time_ranges_from_line(clean_ocr_typos(r_cells[c_idx]))
+                    if ranges:
+                        row_time = ranges[0]
+                        break
+                if row_time is None:
+                    continue
+                st, et, _ = row_time
+                period_num += 1
+                for c_idx, day_num in day_col_map.items():
+                    cell_txt = r_cells[c_idx] if c_idx < len(r_cells) else ""
+                    upper_cell = cell_txt.upper()
+                    if not cell_txt or any(ign in upper_cell for ign in ignore_words):
+                        continue
+                    all_slots.append(
+                        {
+                            "weekday": WEEKDAY_NAMES[day_num],
+                            "period": str(period_num),
+                            "start_time": st.strftime("%H:%M"),
+                            "end_time": et.strftime("%H:%M"),
+                            "effective_from": eff_from_str,
+                            "effective_to": eff_to_str,
+                            "raw_cell": cell_txt,
+                        }
+                    )
+
+    if not all_slots and raw_text:
+        text_parsed = parse_timetable_text(
+            raw_text,
+            subject_filter=subject_filter,
+            term_start=term_start,
+            term_end=term_end,
+        )
+        if text_parsed.get("slots"):
+            return text_parsed
+
+    if not all_slots:
+        img_bytes = extract_largest_image_from_docx(raw_bytes)
+        if img_bytes and len(img_bytes) > 4096:
+            return parse_timetable_from_image(
+                img_bytes,
+                subject_filter=subject_filter,
+                term_start=term_start,
+                term_end=term_end,
+            )
+
+    # Deduplicate and sort
+    seen = set()
+    unique_all: List[Dict[str, Any]] = []
+    for s in all_slots:
+        k = (s["weekday"], s["period"], s["start_time"])
+        if k not in seen:
+            seen.add(k)
+            unique_all.append(s)
+
+    day_order = {name: i for i, name in enumerate(WEEKDAY_NAMES)}
+    unique_all.sort(key=lambda s: (day_order.get(s["weekday"], 9), s["start_time"]))
+
+    if clean_filter:
+        filtered_slots = [
+            s for s in unique_all if any(a in s["raw_cell"].upper() for a in aliases)
+        ]
+        filter_matched = len(filtered_slots) > 0
+        final_slots = filtered_slots if filter_matched else unique_all
+    else:
+        filter_matched = True
+        final_slots = unique_all
+
+    # Extract subject metadata from any Subject Code / Subject Name / Faculty legend table
+    legend_meta: Dict[str, Dict[str, str]] = {}
+    for table in _iter_docx_tables_recursive(doc.tables):
+        for row in table.rows:
+            cells = [re.sub(r"\s+", " ", (c.text or "").strip()) for c in row.cells]
+            if len(cells) >= 2:
+                codes_in_c0 = COURSE_CODE_REGEX.findall(cells[0])
+                if codes_in_c0 and "SUBJECT" not in cells[0].upper():
+                    ucode = codes_in_c0[0].upper()
+                    if ucode not in legend_meta:
+                        legend_meta[ucode] = {
+                            "name": cells[1] if len(cells) > 1 else ucode,
+                            "faculty": cells[2] if len(cells) > 2 else "",
+                        }
+
+    detected_subjects: List[Dict[str, Any]] = []
+    found_codes = set()
+    for s in unique_all:
+        cell_text = s.get("raw_cell", "")
+        upper_cell = cell_text.upper()
+        matched_codes = [c.upper() for c in COURSE_CODE_REGEX.findall(cell_text)]
+        for lcode in legend_meta:
+            if lcode in upper_cell and lcode not in matched_codes:
+                matched_codes.append(lcode)
+        for ucode in matched_codes:
+            if ucode not in IGNORE_CELL_WORDS and ucode not in found_codes:
+                found_codes.add(ucode)
+                is_lab = "LAB" in upper_cell or "LAB" in (legend_meta.get(ucode, {}).get("name", "").upper())
+                detected_subjects.append(
+                    {
+                        "code": ucode,
+                        "display_code": f"{ucode} (LAB)" if is_lab and not ucode.endswith("LAB") else ucode,
+                        "is_lab": is_lab,
+                        "name": legend_meta.get(ucode, {}).get("name", ucode),
+                        "faculty": legend_meta.get(ucode, {}).get("faculty", ""),
+                        "aliases": [ucode],
+                        "slot_count": 0,
+                        "slots": [],
+                    }
+                )
+    for ds in detected_subjects:
+        ds_slots = [s for s in unique_all if ds["code"].upper() in s["raw_cell"].upper()]
+        ds["slot_count"] = len(ds_slots)
+        ds["slots"] = ds_slots
+
+    return {
+        "status": "ok",
+        "slots": final_slots,
+        "all_slots": unique_all,
+        "detected_subjects": detected_subjects,
+        "total_extracted": len(final_slots),
+        "filter_matched": filter_matched,
+        "raw_text": raw_text,
+    }
+
+
+def extract_largest_image_from_docx(file_bytes_or_stream) -> Optional[bytes]:
+    """Return the largest embedded image (bytes) inside a .docx archive, if any."""
+    import zipfile
+
+    if isinstance(file_bytes_or_stream, bytes):
+        stream = io.BytesIO(file_bytes_or_stream)
+    else:
+        if hasattr(file_bytes_or_stream, "seek"):
+            file_bytes_or_stream.seek(0)
+        stream = file_bytes_or_stream
+
+    image_exts = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+    best_bytes: Optional[bytes] = None
+    with zipfile.ZipFile(stream, "r") as zf:
+        for name in zf.namelist():
+            lower = name.lower()
+            if lower.startswith("word/media/") and lower.endswith(image_exts):
+                data = zf.read(name)
+                if best_bytes is None or len(data) > len(best_bytes):
+                    best_bytes = data
+    return best_bytes
+
+
 def normalize_time(hour: int, minute: int, am_pm: Optional[str] = None) -> time:
     """Convert parsed hour/minute to 24-hour time.
     

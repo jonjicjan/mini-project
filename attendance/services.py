@@ -1,5 +1,7 @@
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+import math
+import random
 
 from core.errors import DomainError
 from registers.entries import mutate_register
@@ -39,6 +41,11 @@ def save_attendance(
         if not isinstance(cells, list) or len(cells) > 2000:
             raise DomainError("Invalid attendance batch.")
         students = {str(s.pk): s for s in register.students.all()}
+        existing = {
+            str(e.enrollment_id): e
+            for e in AttendanceEntry.objects.filter(session=session)
+        }
+        to_create, to_update = [], []
         seen = set()
         for cell in cells:
             student_id, status = str(cell.get("enrollment_id")), cell.get("status")
@@ -49,26 +56,37 @@ def save_attendance(
                 raise DomainError("Unknown attendance status.")
             if eligible(students[student_id], session.date) == (status == "not_applicable"):
                 raise DomainError("Attendance must match the student's eligibility dates.")
-            entry, _ = AttendanceEntry.objects.get_or_create(
-                enrollment_id=student_id, session=session, defaults={"status": status}
-            )
-            entry.status, entry.revision = status, entry.revision + 1
-            entry.save()
+            entry = existing.get(student_id)
+            if entry is None:
+                entry = AttendanceEntry(enrollment_id=student_id, session=session, status=status, revision=1)
+                existing[student_id] = entry
+                to_create.append(entry)
+            elif entry.status != status:
+                entry.status = status
+                entry.revision += 1
+                to_update.append(entry)
         if complete:
-            for student in students.values():
+            for sid, student in students.items():
                 status = "present" if eligible(student, session.date) else "not_applicable"
-                entry, _ = AttendanceEntry.objects.get_or_create(
-                    enrollment=student, session=session, defaults={"status": status}
-                )
-                if entry.status == "unmarked":
+                entry = existing.get(sid)
+                if entry is None:
+                    entry = AttendanceEntry(enrollment=student, session=session, status=status, revision=1)
+                    existing[sid] = entry
+                    to_create.append(entry)
+                elif entry.status == "unmarked":
                     entry.status = status
                     entry.revision += 1
-                    entry.save()
+                    if entry not in to_create:
+                        to_update.append(entry)
             session.status = "conducted"
             session.actual_date = session.actual_date or session.scheduled_date
             session.fixed = True
             session.revision += 1
             session.save()
+        if to_create:
+            AttendanceEntry.objects.bulk_create(to_create, batch_size=500)
+        if to_update:
+            AttendanceEntry.objects.bulk_update(to_update, ["status", "revision"], batch_size=500)
         return {"session_id": str(session.pk), "completed": complete, "changed": len(cells)}
 
     return mutate_register(
@@ -135,3 +153,118 @@ def column_totals(register_id, session_id, enrollment_ids):
             if status in totals:
                 totals[status] += 1
     return totals
+
+
+def mark_random_attendance(
+    actor, register_id, *, through=None, min_pct=85.0, max_pct=95.0, expected_revision, request_id
+):
+    """Mark random attendance between min_pct and max_pct (default 85%-95%) across eligible sessions."""
+    cutoff = through or timezone.localdate()
+
+    def change(register):
+        holidays = list(register.holidays.all())
+        sessions = sorted(
+            [
+                s
+                for s in register.sessions.exclude(status="cancelled").filter(time_confirmed=True)
+                if s.date <= cutoff
+                and s.date.weekday() != 6
+                and not any(h.start_date <= s.date <= h.end_date for h in holidays)
+            ],
+            key=lambda s: (s.date, s.period, str(s.pk)),
+        )
+        if not sessions:
+            raise DomainError(
+                "No eligible non-holiday classes dated today or earlier were found to mark attendance."
+            )
+        students = list(register.students.all())
+        if not students:
+            raise DomainError("Enroll students before marking attendance.")
+
+        existing = {
+            (e.enrollment_id, e.session_id): e
+            for e in AttendanceEntry.objects.filter(session__in=sessions)
+        }
+        to_create, to_update = [], []
+        rng = random.Random()
+        updated_entries = 0
+        for student in students:
+            elig_sessions = [s for s in sessions if eligible(student, s.date)]
+            total = len(elig_sessions)
+            if total == 0:
+                continue
+            target_pct = rng.uniform(float(min_pct), float(max_pct))
+            min_present = min(total, math.ceil(total * float(min_pct) / 100.0))
+            max_present = min(total, max(min_present, math.floor(total * float(max_pct) / 100.0)))
+            present_count = max(min_present, min(max_present, round(total * target_pct / 100.0)))
+            absent_count = total - present_count
+
+            # Spread absences across the middle/later buckets so early test checkpoints maintain >= 85%
+            absent_indices = set()
+            if absent_count > 0:
+                step = total / absent_count
+                for k in range(absent_count):
+                    start_idx = min(total - 1, max(1 if total > 4 else 0, int((k + 0.5) * step)))
+                    idx = start_idx
+                    while idx in absent_indices and idx < total - 1:
+                        idx += 1
+                    while idx in absent_indices and idx > 0:
+                        idx -= 1
+                    absent_indices.add(idx)
+
+            for idx, session in enumerate(elig_sessions):
+                status = "absent" if idx in absent_indices else "present"
+                entry = existing.get((student.pk, session.pk))
+                if entry is None:
+                    to_create.append(
+                        AttendanceEntry(enrollment=student, session=session, status=status, revision=1)
+                    )
+                elif entry.status != status:
+                    entry.status = status
+                    entry.revision += 1
+                    to_update.append(entry)
+                updated_entries += 1
+
+            for session in sessions:
+                if not eligible(student, session.date):
+                    entry = existing.get((student.pk, session.pk))
+                    if entry is None:
+                        to_create.append(
+                            AttendanceEntry(
+                                enrollment=student, session=session, status="not_applicable", revision=1
+                            )
+                        )
+                    elif entry.status != "not_applicable":
+                        entry.status = "not_applicable"
+                        entry.revision += 1
+                        to_update.append(entry)
+
+        if to_create:
+            AttendanceEntry.objects.bulk_create(to_create, batch_size=500)
+        if to_update:
+            AttendanceEntry.objects.bulk_update(to_update, ["status", "revision"], batch_size=500)
+
+        sessions_to_update = []
+        for session in sessions:
+            if session.status != "conducted" or not session.fixed:
+                session.status = "conducted"
+                session.actual_date = session.actual_date or session.scheduled_date
+                session.fixed = True
+                session.revision += 1
+                sessions_to_update.append(session)
+        if sessions_to_update:
+            Session.objects.bulk_update(
+                sessions_to_update, ["status", "actual_date", "fixed", "revision"], batch_size=200
+            )
+
+        return {"sessions": len(sessions), "students": len(students), "entries": updated_entries}
+
+    return mutate_register(
+        actor,
+        register_id,
+        action="mark_random_attendance",
+        values={"through": cutoff.isoformat(), "min_pct": min_pct, "max_pct": max_pct},
+        change=change,
+        expected_revision=expected_revision,
+        request_id=request_id,
+    )
