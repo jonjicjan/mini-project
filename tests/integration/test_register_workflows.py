@@ -1127,20 +1127,36 @@ def test_dynamic_marking_system_creation_and_preview(client, faculty):
 
 def test_random_attendance_85_to_95_and_test_cumulative(faculty, register):
     from attendance.services import attendance_summaries, mark_random_attendance
+    from scheduling.services import save_session
 
     s1 = add_student(faculty, register, usn="1KS24AI101", name="Student One")
     s2 = add_student(faculty, register, usn="1KS24AI102", name="Student Two")
-    for idx, day in enumerate(
-        [
-            date(2026, 9, 1), date(2026, 9, 2), date(2026, 9, 3), date(2026, 9, 4),
-            date(2026, 9, 7), date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10),
-            date(2026, 9, 11), date(2026, 9, 12), date(2026, 9, 14), date(2026, 9, 15),
-            date(2026, 9, 16), date(2026, 9, 17), date(2026, 9, 18), date(2026, 9, 19),
-            date(2026, 9, 21), date(2026, 9, 22), date(2026, 9, 23), date(2026, 9, 24),
-        ],
-        1,
-    ):
-        add_session(faculty, register, day=day, period=str((idx % 4) + 1))
+    days = [
+        date(2026, 9, 1), date(2026, 9, 2), date(2026, 9, 3), date(2026, 9, 4),
+        date(2026, 9, 7), date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10),
+        date(2026, 9, 11), date(2026, 9, 12), date(2026, 9, 14), date(2026, 9, 15),
+        date(2026, 9, 16), date(2026, 9, 17), date(2026, 9, 18), date(2026, 9, 19),
+        date(2026, 9, 21), date(2026, 9, 22), date(2026, 9, 23), date(2026, 9, 24),
+    ]
+    for idx, day in enumerate(days, 1):
+        if idx in (5, 12, 19):
+            register.refresh_from_db()
+            save_session(
+                faculty,
+                register.pk,
+                values={
+                    "kind": "test",
+                    "test_number": {5: 1, 12: 2, 19: 3}[idx],
+                    "scheduled_date": day,
+                    "period": "1",
+                    "start_time": "09:00",
+                    "end_time": "10:00",
+                    "status": "planned",
+                },
+                **operation(register),
+            )
+        else:
+            add_session(faculty, register, day=day, period=str((idx % 4) + 1))
 
     register.refresh_from_db()
     mark_random_attendance(
@@ -1152,9 +1168,14 @@ def test_random_attendance_85_to_95_and_test_cumulative(faculty, register):
         expected_revision=register.revision,
         request_id=uuid.uuid4(),
     )
-    summaries = attendance_summaries(register.pk, through=date(2026, 9, 24))
+    for checkpoint in (date(2026, 9, 7), date(2026, 9, 15), date(2026, 9, 23), date(2026, 9, 24)):
+        summaries = attendance_summaries(register.pk, through=checkpoint)
+        for st in (s1, s2):
+            pct = float(summaries[str(st.pk)]["percentage"])
+            assert pct >= 85.0
+    final_summaries = attendance_summaries(register.pk, through=date(2026, 9, 24))
     for st in (s1, s2):
-        pct = float(summaries[str(st.pk)]["percentage"])
+        pct = float(final_summaries[str(st.pk)]["percentage"])
         assert 85.0 <= pct <= 95.0
 
 

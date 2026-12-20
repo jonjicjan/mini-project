@@ -181,6 +181,7 @@ def mark_random_attendance(
         if not students:
             raise DomainError("Enroll students before marking attendance.")
 
+        test_dates = sorted({s.date for s in sessions if s.kind == "test"})
         existing = {
             (e.enrollment_id, e.session_id): e
             for e in AttendanceEntry.objects.filter(session__in=sessions)
@@ -199,18 +200,35 @@ def mark_random_attendance(
             present_count = max(min_present, min(max_present, round(total * target_pct / 100.0)))
             absent_count = total - present_count
 
-            # Spread absences across the middle/later buckets so early test checkpoints maintain >= 85%
+            # Checkpoints = cumulative session counts at each test date + final total
+            checkpoints = []
+            for td in test_dates:
+                cp = sum(1 for s in elig_sessions if s.date <= td)
+                if cp > 0 and cp not in checkpoints:
+                    checkpoints.append(cp)
+            if total not in checkpoints:
+                checkpoints.append(total)
+
+            # Place absences only where every test checkpoint maintains >= min_pct (85%) cumulative
             absent_indices = set()
             if absent_count > 0:
-                step = total / absent_count
-                for k in range(absent_count):
-                    start_idx = min(total - 1, max(1 if total > 4 else 0, int((k + 0.5) * step)))
-                    idx = start_idx
-                    while idx in absent_indices and idx < total - 1:
-                        idx += 1
-                    while idx in absent_indices and idx > 0:
-                        idx -= 1
-                    absent_indices.add(idx)
+                candidates = list(range(total))
+                rng.shuffle(candidates)
+                for idx in candidates:
+                    if len(absent_indices) >= absent_count:
+                        break
+                    # Never mark the test session itself absent if we want students writing the test
+                    if elig_sessions[idx].kind == "test":
+                        continue
+                    can_place = True
+                    for cp in checkpoints:
+                        if idx < cp:
+                            abs_in_cp = sum(1 for a in absent_indices if a < cp) + 1
+                            if (cp - abs_in_cp) * 100.0 / cp < float(min_pct):
+                                can_place = False
+                                break
+                    if can_place:
+                        absent_indices.add(idx)
 
             for idx, session in enumerate(elig_sessions):
                 status = "absent" if idx in absent_indices else "present"
