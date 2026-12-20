@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} · KSIT Faculty Register{% endblock %}
+
+{% block content %}
+<section class="panel" style="max-width: 620px; margin: 40px auto; text-align: center; padding: 36px 28px;">
+  <p class="eyebrow" style="margin-bottom: 8px;">ERROR {{ status_code }}</p>
+  <h1 style="margin: 0 0 10px; font-size: 1.75rem;">{{ title }}</h1>
+  <p class="muted" style="margin: 0 0 24px; line-height: 1.6;">{{ message }}</p>
+  <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
+    <a href="{% url 'register-list' %}" class="button primary">Back to My Registers</a>
+    <button type="button" class="button secondary" onclick="window.history.back();">Go Back</button>
+  </div>
+</section>
+{% endblock %}

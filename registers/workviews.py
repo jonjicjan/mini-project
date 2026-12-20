@@ -478,6 +478,10 @@ def workspace(request, register_id, tab):
             status = error.status if isinstance(error, DomainError) else 422
             if isinstance(error, DomainError):
                 context["error_details"] = error.body.get("field_errors", {})
+        except Exception:
+            logger.exception("Unexpected workspace POST error")
+            context["error"] = "Could not complete this action. Please check your entries and try again."
+            status = 500
     context.update(form=form, paste_form=paste)
     if tab == "students":
         context["headings"] = ["Order", "USN", "Name", "Eligible from", "Eligible to"]
@@ -806,7 +810,7 @@ logger = logging.getLogger(__name__)
 
 
 def api_login_required(view_func):
-    """Ensure user is authenticated for API requests, returning 401 JSON instead of 302 HTML redirect."""
+    """Ensure user is authenticated for API requests and always return clean JSON on unexpected errors."""
     @functools.wraps(view_func)
     def _wrapped_view(request, *args, **kwargs):
         if not request.user.is_authenticated:
@@ -819,7 +823,24 @@ def api_login_required(view_func):
                 },
                 status=401,
             )
-        return view_func(request, *args, **kwargs)
+        try:
+            return view_func(request, *args, **kwargs)
+        except Http404:
+            return JsonResponse(
+                {"status": "error", "message": "The requested register or record was not found."},
+                status=404,
+            )
+        except DomainError as exc:
+            return JsonResponse(
+                {"status": "error", "message": str(exc)},
+                status=exc.status,
+            )
+        except Exception:
+            logger.exception("Unhandled API error in %s", view_func.__name__)
+            return JsonResponse(
+                {"status": "error", "message": "An unexpected error occurred while saving. Please try again."},
+                status=500,
+            )
     return _wrapped_view
 
 

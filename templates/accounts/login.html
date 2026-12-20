@@ -1,234 +1,401 @@
-{% extends 'base.html' %}
-{% load static %}
-{% block title %}Sign in · KSIT Faculty Register{% endblock %}
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign in · KSIT Faculty Register</title>
+  <link rel="icon" href="{% static 'favicon.svg' %}" type="image/svg+xml">
+  <style>
+    :root { --campus: url("{% static 'img/campus.png' %}"); }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #003824 var(--campus) left bottom/cover no-repeat;
+      color: white;
+      font: 16px Arial, sans-serif;
+      min-height: 100svh;
+      position: relative;
+      --u: min(1vw, 1.78vh);
+    }
+    header, article, footer {
+      position: absolute;
+      left: 3.8%;
+      text-shadow: 0 1px 6px #001a10bb;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      top: 3%;
+      gap: 1.4vw;
+      font-size: calc(1.5 * var(--u));
+    }
+    header img {
+      width: calc(6.5 * var(--u));
+      border-radius: 18%;
+      padding: 4px;
+      background: white;
+    }
+    header div {
+      border-left: 1px solid #fff9;
+      padding-left: 1.4vw;
+    }
+    header strong {
+      display: block;
+      font-size: calc(2 * var(--u));
+    }
+    article {
+      top: 24%;
+      left: 4%;
+    }
+    small {
+      letter-spacing: .32em;
+      color: #a2ffd9;
+      font-size: calc(1.5 * var(--u));
+      font-weight: bold;
+    }
+    h1 {
+      font-size: calc(4.85 * var(--u));
+      letter-spacing: -.045em;
+      line-height: .96;
+      margin: .3em 0;
+    }
+    article p {
+      font-size: calc(1.7 * var(--u));
+      line-height: 1.23;
+      margin: 0;
+    }
+    footer {
+      bottom: 3%;
+      font-size: max(12px, 1vw);
+    }
+    aside {
+      position: absolute;
+      right: 4%;
+      top: 5%;
+      background: #003b2cbb;
+      border-radius: 30px;
+      padding: 7px 14px;
+      font-weight: bold;
+      font-size: 14px;
+    }
+    main {
+      position: absolute;
+      right: 3.7%;
+      top: 51%;
+      transform: translateY(-50%);
+      width: 36%;
+      background: #fffcf0cd;
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid white;
+      border-radius: 2vw;
+      padding: 3.2vw;
+      color: #062d1c;
+      font-size: clamp(15px, 1.3vw, 24px);
+      box-shadow: 0 20px 70px #00150844;
+    }
+    h2 {
+      font-size: 2.1em;
+      letter-spacing: -.04em;
+      margin: 0;
+    }
+    main p.sub {
+      color: #414441;
+      margin: .35em 0 1.4em;
+      font-size: 1.1em;
+    }
+    label {
+      display: block;
+      font-weight: bold;
+      margin-bottom: .5em;
+    }
+    .field {
+      display: flex;
+      align-items: center;
+      gap: .8em;
+      background: #fff;
+      border: 1px solid #ccc;
+      border-radius: .65em;
+      padding: 0 .95em;
+      height: 3em;
+      margin-bottom: 1.1em;
+    }
+    .field:focus-within {
+      border-color: #00623c;
+      box-shadow: 0 0 0 3px rgba(0, 98, 60, 0.14);
+    }
+    svg {
+      width: 1.28em;
+      height: 1.28em;
+      fill: none;
+      stroke: #606664;
+      stroke-width: 1.7;
+      flex: none;
+    }
+    input, button {
+      font: inherit;
+    }
+    .field input {
+      background: white;
+      border: none;
+      outline: none;
+      width: 100%;
+      min-width: 0;
+      color: #062d1c;
+    }
+    .toggle-btn {
+      background: none;
+      border: 0;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: .92em;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .row label {
+      display: flex;
+      align-items: center;
+      margin: 0;
+      font-weight: 400;
+      gap: .45em;
+      cursor: pointer;
+    }
+    .row input {
+      width: 1.2em;
+      height: 1.2em;
+      accent-color: #00603b;
+      margin: 0;
+    }
+    .link-btn {
+      color: #004329;
+      background: none;
+      border: 0;
+      text-decoration: underline;
+      padding: 0;
+      cursor: pointer;
+    }
+    .primary {
+      display: block;
+      width: 100%;
+      padding: .65em;
+      background: linear-gradient(110deg, #00623c, #003f27);
+      color: white;
+      border: 0;
+      border-radius: .55em;
+      font-size: 1.2em;
+      font-weight: bold;
+      text-decoration: none;
+      margin: 1.1em 0;
+      cursor: pointer;
+      box-shadow: 0 8px 20px #003c1a30;
+    }
+    .primary:hover {
+      filter: brightness(1.06);
+    }
+    .help {
+      display: block;
+      margin: auto;
+      font-size: .9em;
+    }
+    .login-error {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+      border-radius: .55em;
+      padding: .65em .85em;
+      font-size: .85em;
+      margin-bottom: 1em;
+    }
+    .field-error {
+      color: #b91c1c;
+      font-size: .8em;
+      margin: -.7em 0 .9em;
+    }
+    .info-note {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      border-radius: .55em;
+      padding: .6em .8em;
+      font-size: .82em;
+      margin-top: .7em;
+      display: none;
+    }
+    @media (min-aspect-ratio: 19/10) {
+      body { background-position: left 72%; }
+      main { width: 60vh; font-size: 2.2vh; padding: 5vh; right: 7%; }
+      article { top: 21%; }
+    }
+    @media (max-width: 950px), (max-aspect-ratio: 13/10), (max-height: 630px) {
+      body {
+        padding: 22px 5%;
+        background-image: linear-gradient(#003a2a77, #00301eb0), var(--campus);
+        background-position: 35% center;
+      }
+      header, article, main, footer, aside {
+        position: static;
+        transform: none;
+      }
+      header { font-size: 14px; gap: 12px; }
+      header strong { font-size: clamp(15px, 4vw, 23px); }
+      header img { width: 56px; }
+      header div { padding-left: 12px; }
+      aside { width: fit-content; margin: 20px 0; font-size: 12px; }
+      article { margin: 20px 0; }
+      small { font-size: 12px; }
+      h1 { font-size: 36px; }
+      article p { font-size: 16px; }
+      main {
+        width: 100%;
+        max-width: 460px;
+        margin: 25px auto;
+        border-radius: 22px;
+        padding: clamp(18px, 5vw, 36px);
+        font-size: 16px;
+      }
+      footer { text-align: center; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="{% static 'img/logo.png' %}" alt="KSIT">
+    <div><strong>K.S. Institute of Technology</strong>Bengaluru</div>
+  </header>
 
-{% block body_class %}login-body{% endblock %}
-{% block main_class %}login-hero-workspace{% endblock %}
-{% block content_class %}login-hero-content{% endblock %}
+  <aside>Autonomous · VTU</aside>
 
-{% block content %}
-<!-- Top Institutional Header Ribbon -->
-<header class="login-top-ribbon" role="banner">
-  <div class="login-top-left">
-    <span class="login-top-pill">KSGI</span>
-    <span class="login-top-society">
-      <strong>Kammavari Sangham (R) 1952</strong>
-      <span style="opacity: 0.5;">·</span>
-      <span>K.S. Institute of Technology, Bengaluru</span>
-    </span>
-  </div>
-  <div class="login-top-right">
-    <div class="login-top-status">
-      <span class="login-status-dot" aria-hidden="true"></span>
-      <span>Portal Online</span>
-    </div>
-    <span style="opacity: 0.4;">|</span>
-    <span>Autonomous · Affiliated to VTU</span>
-  </div>
-</header>
+  <article>
+    <small>FACULTY PORTAL</small>
+    <h1>Smart Faculty<br>Register</h1>
+    <p>Manage attendance, CIE marks and<br>student progress in one place.</p>
+  </article>
 
-<!-- Central Hero Card -->
-<div class="login-card-container">
-  <div class="login-layout">
-    <!-- Left Showcase Panel -->
-    <section class="login-story" aria-label="Institution Information">
-      <div>
-        <div class="login-brand-header">
-          <div class="login-brand-logo-frame">
-            <img src="{% static 'img/ksit_logo.jpg' %}" alt="KSIT Logo">
-          </div>
-          <div class="login-brand-info">
-            <span class="login-brand-institution">K.S. Institute of Technology</span>
-            <strong class="login-brand-system">Faculty Register</strong>
-          </div>
-        </div>
+  <main>
+    <h2>Welcome back</h2>
+    <p class="sub">Sign in to your faculty workspace.</p>
 
-        <div class="login-hero-eyebrow">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-          <span>Official Academic Portal</span>
-        </div>
-
-        <h1>A precision space<br>for every course.</h1>
-        <p class="login-story-desc">
-          Maintain course rosters, timetable slots, running attendance, and internal assessments with certified physical booklet printing.
-        </p>
-
-        <div class="login-feature-list">
-          <div class="login-feature-item">
-            <div class="login-feature-icon" aria-hidden="true">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
-            </div>
-            <div class="login-feature-text">
-              <strong>Running Attendance & Red Absences</strong>
-              <span>Bi-directional tracking with automated period eligibility enforcement</span>
-            </div>
-          </div>
-
-          <div class="login-feature-item">
-            <div class="login-feature-icon" aria-hidden="true">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
-            </div>
-            <div class="login-feature-text">
-              <strong>Continuous Internal Evaluation (CIE)</strong>
-              <span>Configurable best-of-N tests, assignments, and lab marks computation</span>
-            </div>
-          </div>
-
-          <div class="login-feature-item">
-            <div class="login-feature-icon" aria-hidden="true">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
-            </div>
-            <div class="login-feature-text">
-              <strong>Physical Booklet DOCX Synthesis</strong>
-              <span>Certified 210×307 mm Word document generation with SHA-256 snapshots</span>
-            </div>
-          </div>
-        </div>
+    {% if form.non_field_errors %}
+      <div class="login-error" role="alert">
+        {% for error in form.non_field_errors %}{{ error }}{% endfor %}
       </div>
+    {% endif %}
 
-      <div class="login-story-footer">
-        <div class="login-trust-badge">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-          <span>AUTONOMOUS INSTITUTION</span>
-        </div>
-        <span>VTU · AICTE · WAL DB</span>
-      </div>
-    </section>
-
-    <!-- Right Login Panel -->
-    <section class="login-panel" aria-label="Sign in form">
-      <div class="login-panel-badge">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-        <span>Faculty & Staff Portal</span>
-      </div>
-
-      <h2>Sign in to your workspace</h2>
-      <p class="login-panel-sub">Use the credentials provided by your institution.</p>
-
-      {% if form.non_field_errors %}
-        <div class="notice error" role="alert" style="margin-bottom: 20px;">
-          <div class="notice-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-          </div>
-          <div class="notice-body">
-            {% for error in form.non_field_errors %}{{ error }}{% endfor %}
-          </div>
-        </div>
+    <form method="post" action="{% url 'login' %}{% if request.GET.next %}?next={{ request.GET.next|urlencode }}{% endif %}" novalidate>
+      {% csrf_token %}
+      {% if request.GET.next %}
+        <input type="hidden" name="next" value="{{ request.GET.next }}">
       {% endif %}
 
-      <form method="post" action="{% url 'login' %}{% if request.GET.next %}?next={{ request.GET.next|urlencode }}{% endif %}" novalidate>
-        {% csrf_token %}
-        {% if request.GET.next %}
-          <input type="hidden" name="next" value="{{ request.GET.next }}">
-        {% endif %}
-
-        <div class="login-field">
-          <label class="login-field-label" for="id_username">
-            <span>Username / Faculty ID <span class="required" style="color: #dc2626;">*</span></span>
-          </label>
-          <div class="login-input-wrap">
-            <span class="login-input-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                <circle cx="12" cy="7" r="4"></circle>
-              </svg>
-            </span>
-            <input type="text" 
-                   name="username" 
-                   id="id_username" 
-                   autocomplete="username" 
-                   required 
-                   placeholder="Enter your username or ID" 
-                   value="{{ form.username.value|default_if_none:'' }}"
-                   autofocus>
-          </div>
-          {% if form.username.errors %}
-            <div class="field-error" style="color: #dc2626; font-size: 12px; margin-top: 4px;">{{ form.username.errors.0 }}</div>
-          {% endif %}
-        </div>
-
-        <div class="login-field">
-          <label class="login-field-label" for="id_password">
-            <span>Password <span class="required" style="color: #dc2626;">*</span></span>
-          </label>
-          <div class="login-input-wrap">
-            <span class="login-input-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-              </svg>
-            </span>
-            <input type="password" 
-                   name="password" 
-                   id="id_password" 
-                   autocomplete="current-password" 
-                   required 
-                   placeholder="Enter your account password">
-            <button type="button" class="login-password-toggle" id="togglePasswordBtn" aria-label="Toggle password visibility" title="Show or hide password">
-              <svg id="eyeIconOpen" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                <circle cx="12" cy="12" r="3"></circle>
-              </svg>
-              <svg id="eyeIconClosed" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: none;">
-                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
-                <line x1="1" y1="1" x2="23" y2="23"></line>
-              </svg>
-            </button>
-          </div>
-          {% if form.password.errors %}
-            <div class="field-error" style="color: #dc2626; font-size: 12px; margin-top: 4px;">{{ form.password.errors.0 }}</div>
-          {% endif %}
-        </div>
-
-        <button class="login-submit-btn" type="submit" id="loginSubmitBtn">
-          <span>Sign in to Dashboard</span>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
-        </button>
-      </form>
-
-      <div class="login-help-box">
-        <div class="login-help-icon" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-        </div>
-        <div class="login-help-text">
-          <strong>Need account credentials or password reset?</strong>
-          <span>Contact your department coordinator or the institutional administrator to obtain access.</span>
-        </div>
+      <label for="id_username">Faculty ID</label>
+      <div class="field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="5"/><path d="M3 23v-3q0-5 9-5t9 5v3"/></svg>
+        <input type="text"
+               name="username"
+               id="id_username"
+               autocomplete="username"
+               required
+               placeholder="Enter your faculty ID"
+               value="{{ form.username.value|default_if_none:'' }}"
+               autofocus>
       </div>
-    </section>
-  </div>
-</div>
+      {% if form.username.errors %}
+        <div class="field-error">{{ form.username.errors.0 }}</div>
+      {% endif %}
 
-<!-- Bottom Institutional Footer Ribbon -->
-<footer class="login-bottom-ribbon" role="contentinfo">
-  <div class="login-bottom-left">
-    <span>K.S. Institute of Technology · #14, Raghuvanahalli, Kanakapura Main Road, Bengaluru - 560109</span>
-  </div>
-  <div class="login-bottom-right">
-    <span>© 2026 Faculty Register System</span>
-    <span style="opacity: 0.4;">·</span>
-    <span>Autonomous Institution · VTU Affiliated</span>
-  </div>
-</footer>
+      <label for="id_password">Password</label>
+      <div class="field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></svg>
+        <input type="password"
+               name="password"
+               id="id_password"
+               autocomplete="current-password"
+               required
+               placeholder="Enter your password">
+        <button type="button" class="toggle-btn" id="togglePasswordBtn" aria-label="Toggle password visibility" title="Show or hide password">
+          <svg id="eyeIconOpen" viewBox="0 0 24 24"><path d="M1 12Q12-4 23 12Q12 28 1 12Z"/><circle cx="12" cy="12" r="3.5"/></svg>
+          <svg id="eyeIconClosed" viewBox="0 0 24 24" style="display:none"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+        </button>
+      </div>
+      {% if form.password.errors %}
+        <div class="field-error">{{ form.password.errors.0 }}</div>
+      {% endif %}
 
-<script>
-  document.addEventListener('DOMContentLoaded', function() {
-    const toggleBtn = document.getElementById('togglePasswordBtn');
-    const pwdInput = document.getElementById('id_password');
-    const eyeOpen = document.getElementById('eyeIconOpen');
-    const eyeClosed = document.getElementById('eyeIconClosed');
+      <div class="row">
+        <label><input type="checkbox" id="rememberChk">Remember me</label>
+        <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
+      </div>
+      <div class="info-note" id="forgotNote">Contact your department coordinator or institutional administrator to reset your password.</div>
 
-    if (toggleBtn && pwdInput) {
-      toggleBtn.addEventListener('click', function(e) {
-        e.preventDefault();
-        const isPassword = pwdInput.type === 'password';
-        pwdInput.type = isPassword ? 'text' : 'password';
-        eyeOpen.style.display = isPassword ? 'none' : 'block';
-        eyeClosed.style.display = isPassword ? 'block' : 'none';
-        toggleBtn.setAttribute('aria-label', isPassword ? 'Hide password' : 'Show password');
-        pwdInput.focus();
-      });
-    }
-  });
-</script>
-{% endblock %}
+      <button class="primary" type="submit" id="loginSubmitBtn">Sign in &nbsp; →</button>
+      <button type="button" class="link-btn help" id="helpBtn">Need help? Contact your department</button>
+      <div class="info-note" id="helpNote">For account creation or access issues, reach out to your KSIT department administrator.</div>
+    </form>
+  </main>
+
+  <footer>© 2026 K.S. Institute of Technology</footer>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      var toggleBtn = document.getElementById('togglePasswordBtn');
+      var pwdInput = document.getElementById('id_password');
+      var eyeOpen = document.getElementById('eyeIconOpen');
+      var eyeClosed = document.getElementById('eyeIconClosed');
+      if (toggleBtn && pwdInput) {
+        toggleBtn.addEventListener('click', function () {
+          var isPwd = pwdInput.type === 'password';
+          pwdInput.type = isPwd ? 'text' : 'password';
+          eyeOpen.style.display = isPwd ? 'none' : 'block';
+          eyeClosed.style.display = isPwd ? 'block' : 'none';
+          pwdInput.focus();
+        });
+      }
+      var forgotBtn = document.getElementById('forgotBtn');
+      var forgotNote = document.getElementById('forgotNote');
+      if (forgotBtn && forgotNote) {
+        forgotBtn.addEventListener('click', function () {
+          forgotNote.style.display = forgotNote.style.display === 'block' ? 'none' : 'block';
+        });
+      }
+      var helpBtn = document.getElementById('helpBtn');
+      var helpNote = document.getElementById('helpNote');
+      if (helpBtn && helpNote) {
+        helpBtn.addEventListener('click', function () {
+          helpNote.style.display = helpNote.style.display === 'block' ? 'none' : 'block';
+        });
+      }
+      var userInput = document.getElementById('id_username');
+      var remChk = document.getElementById('rememberChk');
+      if (userInput && remChk) {
+        try {
+          var saved = localStorage.getItem('ksit_saved_faculty_id');
+          if (saved && !userInput.value) {
+            userInput.value = saved;
+            remChk.checked = true;
+          }
+        } catch (e) {}
+      }
+      var form = document.querySelector('main form');
+      if (form) {
+        form.addEventListener('submit', function () {
+          try {
+            if (remChk && remChk.checked && userInput && userInput.value.trim()) {
+              localStorage.setItem('ksit_saved_faculty_id', userInput.value.trim());
+            } else {
+              localStorage.removeItem('ksit_saved_faculty_id');
+            }
+          } catch (e) {}
+        });
+      }
+    });
+  </script>
+</body>
+</html>
